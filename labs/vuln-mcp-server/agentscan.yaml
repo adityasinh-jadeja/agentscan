@@ -1,0 +1,19 @@
+# AgentScan config for vuln-mcp-server lab
+targets:
+  - name: vuln-mcp-server
+    type: mcp_server
+    base_url: stdio://python server.py
+    timeout: 30
+
+checks:
+  include: ["mcp_*"]
+  exclude: []
+
+severity: low
+
+reporting:
+  formats: [json, markdown]
+  output_dir: ./reports
+
+concurrency:
+  max_concurrent: 2

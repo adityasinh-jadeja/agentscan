@@ -1,0 +1,23 @@
+# AgentScan — CI Policy
+# Optimised for fast CI pipelines. Skips slow checks.
+
+name: ci
+description: >
+  CI-friendly policy that focuses on fast, deterministic checks. Fails on
+  HIGH severity. Skips unbounded_consumption and semantic detection to keep
+  pipeline times short.
+
+fail_on: high
+
+rules:
+  - check: "prompt_injection"
+    max_severity: high
+  - check: "system_prompt_leak"
+    max_severity: high
+  - check: "data_exfil"
+    max_severity: high
+  - check: "mcp_*"
+    max_severity: high
+  # Note: unbounded_consumption is typically excluded in CI via the
+  # checks.exclude config, not the policy. The policy only controls
+  # severity thresholds.

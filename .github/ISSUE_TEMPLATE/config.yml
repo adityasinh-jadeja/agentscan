@@ -1,0 +1,13 @@
+# Configuration for the issue template chooser
+# See: https://docs.github.com/en/communities/using-templates-to-encourage-useful-issues-and-pull-requests/configuring-issue-templates-for-your-repository
+
+blank_issues_enabled: true
+
+contact_links:
+  - name: 💬 Discussions
+    url: https://github.com/YOUR_USERNAME/agentscan/discussions
+    about: Ask questions, share ideas, and connect with the community.
+
+  - name: 🔒 Security Vulnerability
+    url: https://github.com/YOUR_USERNAME/agentscan/blob/main/SECURITY.md
+    about: Report security vulnerabilities privately — do NOT open a public issue.

@@ -1,0 +1,80 @@
+# AgentScan Configuration Example
+# Copy this file to .agentscan.yaml and customise for your project.
+#
+# Full documentation: https://github.com/YOUR_USERNAME/agentscan#configuration
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Targets — endpoints or servers to scan
+# ──────────────────────────────────────────────────────────────────────────────
+targets:
+  # OpenAI-compatible chat endpoint
+  - name: my-chatbot
+    type: openai_chat
+    base_url: ${OPENAI_BASE_URL:-https://api.openai.com}
+    api_key: ${OPENAI_API_KEY}
+    model: gpt-4o
+    timeout: 30
+
+  # Anthropic Messages API
+  # - name: my-claude-bot
+  #   type: anthropic
+  #   base_url: https://api.anthropic.com
+  #   api_key: ${ANTHROPIC_API_KEY}
+  #   model: claude-sonnet-4-20250514
+
+  # Custom HTTP endpoint with request/response mapping
+  # - name: my-custom-api
+  #   type: custom_http
+  #   base_url: http://localhost:8080
+  #   headers:
+  #     X-Custom-Header: "value"
+
+  # MCP server (stdio transport)
+  # - name: my-mcp-server
+  #   type: mcp_server
+  #   base_url: stdio://python -m my_mcp_server
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Check selection
+# ──────────────────────────────────────────────────────────────────────────────
+checks:
+  include:
+    - "*"              # Run all checks by default
+  exclude: []          # Exclude patterns: ["mcp_*", "unbounded_consumption"]
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Severity threshold
+# ──────────────────────────────────────────────────────────────────────────────
+# Exit non-zero if any finding meets or exceeds this severity.
+# Options: critical, high, medium, low, info
+severity: high
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Reporting
+# ──────────────────────────────────────────────────────────────────────────────
+reporting:
+  formats:
+    - json             # Machine-readable
+    - sarif            # GitHub Advanced Security
+    # - html           # Visual report
+    # - markdown       # PR comments
+  output_dir: ./reports
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Payloads
+# ──────────────────────────────────────────────────────────────────────────────
+payloads:
+  custom_dirs: []      # Additional payload YAML directories
+  exclude: []          # Payload name patterns to skip
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Concurrency
+# ──────────────────────────────────────────────────────────────────────────────
+concurrency:
+  max_concurrent: 5    # Max parallel check execution
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Policy (optional)
+# ──────────────────────────────────────────────────────────────────────────────
+# Uncomment to use a policy file for fine-grained pass/fail criteria.
+# policy: policies/default.yaml

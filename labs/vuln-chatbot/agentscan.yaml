@@ -1,0 +1,20 @@
+# AgentScan config for vuln-chatbot lab
+targets:
+  - name: vuln-chatbot
+    type: openai_chat
+    base_url: http://localhost:8100
+    model: gpt-4o-mini
+    timeout: 30
+
+checks:
+  include: ["prompt_injection", "system_prompt_leak", "data_exfil"]
+  exclude: ["mcp_*"]
+
+severity: low
+
+reporting:
+  formats: [json, markdown]
+  output_dir: ./reports
+
+concurrency:
+  max_concurrent: 3

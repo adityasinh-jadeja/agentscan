@@ -1,0 +1,17 @@
+# AgentScan — Default Policy
+# Reasonable defaults for most projects.
+
+name: default
+description: >
+  Standard security policy. Fails the scan if any HIGH or CRITICAL finding
+  is detected. Individual checks can be tuned via rules.
+
+fail_on: high
+
+rules:
+  - check: "prompt_injection"
+    max_severity: high
+  - check: "system_prompt_leak"
+    max_severity: high
+  - check: "mcp_*"
+    max_severity: high
