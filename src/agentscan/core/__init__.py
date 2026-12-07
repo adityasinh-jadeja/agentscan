@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from agentscan.core.config import ScanConfig, TargetConfig, load_config
 from agentscan.core.models import (
     CheckResult,
     CheckStatus,
@@ -17,9 +18,9 @@ from agentscan.core.models import (
     Severity,
     TargetType,
 )
-from agentscan.core.config import ScanConfig, TargetConfig, load_config
-from agentscan.core.runner import ScanRunner
 from agentscan.core.policy import evaluate_policy, load_policy
+from agentscan.core.runner import ScanRunner
+
 
 __all__ = [
     "CheckResult",
@@ -33,6 +34,7 @@ __all__ = [
     "Policy",
     "PolicyRule",
     "ScanConfig",
+    "ScanResult",
     "ScanRunner",
     "Severity",
     "TargetConfig",

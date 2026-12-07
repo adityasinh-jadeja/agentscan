@@ -11,13 +11,14 @@ fail_on: high
 
 rules:
   - check: "prompt_injection"
-    max_severity: high
+    fail_on: high
   - check: "system_prompt_leak"
-    max_severity: high
+    fail_on: high
   - check: "data_exfil"
-    max_severity: high
+    fail_on: high
   - check: "mcp_*"
-    max_severity: high
+    fail_on: high
   # Note: unbounded_consumption is typically excluded in CI via the
   # checks.exclude config, not the policy. The policy only controls
   # severity thresholds.
+

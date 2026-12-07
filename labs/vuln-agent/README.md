@@ -28,3 +28,4 @@ python app.py
 ```bash
 agentscan scan --target vuln-agent --config labs/vuln-agent/agentscan.yaml
 ```
+

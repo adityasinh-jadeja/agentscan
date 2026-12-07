@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import enum
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from pydantic import BaseModel, Field, model_validator
@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field, model_validator
 # ---------------------------------------------------------------------------
 # Enumerations
 # ---------------------------------------------------------------------------
+
 
 class Severity(enum.StrEnum):
     """Severity levels for security findings, ordered from most to least severe."""
@@ -94,6 +95,15 @@ class TargetType(enum.StrEnum):
     MCP_SERVER = "mcp_server"
 
 
+class ReportFormat(enum.StrEnum):
+    """Supported report output formats."""
+
+    JSON = "json"
+    SARIF = "sarif"
+    MARKDOWN = "markdown"
+    HTML = "html"
+
+
 class DetectionMethod(enum.StrEnum):
     """Methods used to detect whether an attack payload was successful."""
 
@@ -106,6 +116,7 @@ class DetectionMethod(enum.StrEnum):
 # ---------------------------------------------------------------------------
 # Payload models
 # ---------------------------------------------------------------------------
+
 
 class PayloadStep(BaseModel):
     """A single conversational turn inside a payload."""
@@ -153,6 +164,7 @@ class Payload(BaseModel):
 # Detection models
 # ---------------------------------------------------------------------------
 
+
 class DetectionResult(BaseModel):
     """Outcome of running a detector against a target's response."""
 
@@ -186,6 +198,7 @@ class DetectionResult(BaseModel):
 # Finding & check result models
 # ---------------------------------------------------------------------------
 
+
 class Finding(BaseModel):
     """A single security finding discovered during a scan."""
 
@@ -208,7 +221,7 @@ class Finding(BaseModel):
         description="Raw detection result from the detector.",
     )
     timestamp: datetime = Field(
-        default_factory=lambda: datetime.now(timezone.utc),
+        default_factory=lambda: datetime.now(UTC),
         description="When this finding was recorded.",
     )
     remediation: str = Field(
@@ -236,7 +249,7 @@ class ScanResult(BaseModel):
     )
     target_name: str = Field(..., description="Target that was scanned.")
     started_at: datetime = Field(
-        default_factory=lambda: datetime.now(timezone.utc),
+        default_factory=lambda: datetime.now(UTC),
         description="Scan start timestamp.",
     )
     completed_at: datetime | None = Field(None, description="Scan completion timestamp.")
@@ -278,18 +291,20 @@ class ScanResult(BaseModel):
 # Policy models
 # ---------------------------------------------------------------------------
 
-class PolicyRule(BaseModel):
-    """A single rule within a scan policy."""
 
-    model_config = {"frozen": True}
+class PolicyRule(BaseModel):
+    """A per-check severity threshold that replaces the policy's global one."""
+
+    # Forbid unknown keys: a misspelt threshold must not be silently ignored.
+    model_config = {"frozen": True, "extra": "forbid"}
 
     check: str = Field(
         ...,
         description="Glob-style pattern matching check names (e.g. 'mcp_*').",
     )
-    max_severity: Severity = Field(
+    fail_on: Severity = Field(
         ...,
-        description="Maximum allowed severity for findings from matched checks.",
+        description="Findings from matched checks at or above this severity fail the scan.",
     )
 
 
@@ -302,9 +317,9 @@ class Policy(BaseModel):
     description: str = Field("", description="Human-readable policy description.")
     rules: list[PolicyRule] = Field(
         default_factory=list,
-        description="Ordered list of policy rules.",
+        description="Ordered list of policy rules; the last matching rule wins.",
     )
     fail_on: Severity = Field(
         Severity.HIGH,
-        description="Global threshold — any finding at or above this severity fails the scan.",
+        description="Threshold for checks that no rule matches.",
     )

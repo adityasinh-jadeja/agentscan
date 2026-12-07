@@ -20,7 +20,7 @@ you get set up and familiar with our development workflow.
 1. **Clone the repository:**
 
    ```bash
-   git clone https://github.com/YOUR_USERNAME/agentscan.git
+   git clone https://github.com/adityasinh-jadeja/agentscan.git
    cd agentscan
    ```
 
@@ -150,8 +150,8 @@ See existing packs for reference on the expected format.
 
 ## Issue Reporting
 
-- **Bugs:** Use the [Bug Report](https://github.com/YOUR_USERNAME/agentscan/issues/new?template=bug_report.yml) template.
-- **Feature requests:** Use the [Feature Request](https://github.com/YOUR_USERNAME/agentscan/issues/new?template=feature_request.yml) template.
+- **Bugs:** Use the [Bug Report](https://github.com/adityasinh-jadeja/agentscan/issues/new?template=bug_report.yml) template.
+- **Feature requests:** Use the [Feature Request](https://github.com/adityasinh-jadeja/agentscan/issues/new?template=feature_request.yml) template.
 - **Security vulnerabilities:** See [SECURITY.md](SECURITY.md) — do **not** open a public issue.
 
 ---

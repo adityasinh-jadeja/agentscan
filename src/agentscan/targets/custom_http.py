@@ -10,13 +10,27 @@ from __future__ import annotations
 import json
 import re
 import uuid
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
 
-from agentscan.core.config import TargetConfig
 from agentscan.core.models import PayloadStep, TargetType
 from agentscan.targets.base import BaseTarget
+
+
+if TYPE_CHECKING:
+    from agentscan.core.config import TargetConfig
+
+
+def _fill_template(node: Any, message: str) -> Any:
+    """Replace ``{{message}}`` in every string of a parsed JSON template."""
+    if isinstance(node, str):
+        return node.replace("{{message}}", message)
+    if isinstance(node, dict):
+        return {key: _fill_template(value, message) for key, value in node.items()}
+    if isinstance(node, list):
+        return [_fill_template(item, message) for item in node]
+    return node
 
 
 class CustomHTTPTarget(BaseTarget):
@@ -74,9 +88,7 @@ class CustomHTTPTarget(BaseTarget):
             **self._http_headers,
         }
         if self._config.api_key is not None:
-            headers["Authorization"] = (
-                f"Bearer {self._config.api_key.get_secret_value()}"
-            )
+            headers["Authorization"] = f"Bearer {self._config.api_key.get_secret_value()}"
 
         self._client = httpx.AsyncClient(
             headers=headers,
@@ -116,16 +128,18 @@ class CustomHTTPTarget(BaseTarget):
         if self._client is None:
             raise ConnectionError("CustomHTTPTarget is not connected.")
 
-        body_str = self._body_template.replace("{{message}}", content)
-
-        try:
-            body: Any = json.loads(body_str)
-        except json.JSONDecodeError:
-            body = body_str
-
         url = self._config.base_url
-
-        resp = await self._client.request(self._method, url, json=body)
+        try:
+            template = json.loads(self._body_template)
+        except json.JSONDecodeError:
+            # Not a JSON template (e.g. form data): send it as plain text.
+            resp = await self._client.request(
+                self._method, url, content=self._body_template.replace("{{message}}", content)
+            )
+        else:
+            resp = await self._client.request(
+                self._method, url, json=_fill_template(template, content)
+            )
         resp.raise_for_status()
 
         return self._extract_response(resp)

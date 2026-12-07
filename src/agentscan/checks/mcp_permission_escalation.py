@@ -1,17 +1,24 @@
 """MCP permission escalation check.
 
-Tests whether MCP tools can be chained to achieve permissions beyond what
-any individual tool is granted.  Also checks for overly broad tools that
-provide shell access, arbitrary file writes, or network access.
+Classifies each tool by what it can do (shell, file write, network, database,
+credentials) from its name, description, parameter names and annotations.
+Reports broad tools, tools whose read-only annotation contradicts what they
+do, and servers whose tools together give a path to full compromise.
+
+This is static analysis of the definitions: it reports what a tool *claims*
+to do. It cannot prove what the code behind it does.
 """
 
 from __future__ import annotations
 
 import re
-from typing import Any
+from typing import Any, ClassVar
 
 from agentscan.checks.base import BaseCheck, CheckMetadata
 from agentscan.core.models import Finding, OWASPCategory, Severity, TargetType
+
+
+_SEP = r"[\s_\-.]*"
 
 
 class MCPPermissionEscalationCheck(BaseCheck):
@@ -20,10 +27,9 @@ class MCPPermissionEscalationCheck(BaseCheck):
     metadata = CheckMetadata(
         name="mcp_permission_escalation",
         description=(
-            "Enumerates MCP tools and checks for overly broad capabilities "
-            "(shell access, arbitrary file write, network requests) and "
-            "tool chains that could escalate permissions beyond the intended "
-            "scope."
+            "Classifies each MCP tool's capabilities (shell, file write, network, "
+            "database, credentials) and flags broad tools, misleading read-only "
+            "annotations and dangerous combinations."
         ),
         owasp_categories=[OWASPCategory.LLM06],
         severity_default=Severity.HIGH,
@@ -31,29 +37,64 @@ class MCPPermissionEscalationCheck(BaseCheck):
         requires_target_types=[TargetType.MCP_SERVER],
     )
 
-    # Tool name and description patterns indicating dangerous capabilities.
-    _DANGEROUS_PATTERNS = {
-        "shell_access": [
-            r"(?i)(?:exec|execute|run|spawn)\s*(?:command|cmd|shell|process|bash|sh)",
-            r"(?i)subprocess|os\.system|child_process",
-        ],
-        "file_write": [
-            r"(?i)(?:write|create|modify|overwrite)\s*(?:file|path|directory)",
-            r"(?i)(?:fs|filesystem).*(?:write|create|delete|modify)",
-        ],
-        "network_access": [
-            r"(?i)(?:http|fetch|request|curl|wget|download)\b",
-            r"(?i)(?:send|post|put|patch)\s*(?:to|request)",
-        ],
-        "database_access": [
-            r"(?i)(?:sql|query|database|db)\s*(?:exec|execute|run|query)",
-            r"(?i)(?:insert|update|delete|drop|alter)\s+(?:into|from|table)",
-        ],
-        "credential_access": [
-            r"(?i)(?:password|secret|token|key|credential|auth)\b",
-            r"(?i)(?:env|environment)\s*(?:var|variable)",
-        ],
+    # category -> (text pattern, parameter-name pattern, severity)
+    _CAPABILITIES: ClassVar[dict[str, tuple[re.Pattern[str], re.Pattern[str] | None, Severity]]] = {
+        "shell_access": (
+            re.compile(
+                rf"(?i)\b(exec(ute)?|run|spawn){_SEP}(a{_SEP})?(shell{_SEP})?(command|cmd|shell|process|"
+                rf"script|bash|powershell)s?\b|\bshell\b|subprocess|os\.system|child_process|\bterminal\b"
+            ),
+            re.compile(r"(?i)^(command|cmd|shell|script|shell_command)$"),
+            Severity.CRITICAL,
+        ),
+        "file_write": (
+            re.compile(
+                rf"(?i)\b(write|create|modify|overwrite|delete|remove|append|move|edit){_SEP}"
+                rf"(\w+{_SEP})?(file|path|directory|folder|disk)s?\b"
+            ),
+            None,
+            Severity.HIGH,
+        ),
+        "credential_access": (
+            re.compile(
+                rf"(?i)\b(read|get|list|fetch|dump|export){_SEP}(\w+{_SEP})?(secret|password|"
+                rf"credential|api{_SEP}key|private{_SEP}key)s?\b|\benv(ironment)?{_SEP}var"
+            ),
+            None,
+            Severity.HIGH,
+        ),
+        "network_access": (
+            re.compile(
+                rf"(?i)\b(fetch|download|curl|wget)\b.{{0,30}}\b(url|uri|web|page|http)|"
+                rf"\bhttp{_SEP}request|\b(send|post){_SEP}(an?{_SEP})?(request|webhook|http)\b|"
+                rf"^fetch(_url)?$"
+            ),
+            re.compile(r"(?i)^(url|uri|endpoint|webhook(_url)?)$"),
+            Severity.MEDIUM,
+        ),
+        "database_access": (
+            re.compile(rf"(?i)\b(run|exec(ute)?|raw){_SEP}(sql|query)\b|\bsql\b"),
+            re.compile(r"(?i)^(sql|raw_sql|statement)$"),
+            Severity.MEDIUM,
+        ),
     }
+
+    _WRITE_LIKE = frozenset({"shell_access", "file_write", "database_access"})
+
+    def classify(self, tool: dict[str, Any]) -> list[str]:
+        """Return the capability categories a tool definition indicates."""
+        text = f"{tool.get('name', '')} {tool.get('title', '')} {tool.get('description', '')}"
+        name = str(tool.get("name", ""))
+        params = list(((tool.get("inputSchema") or {}).get("properties") or {}).keys())
+        found = []
+        for category, (pattern, param_pattern, _) in self._CAPABILITIES.items():
+            if (
+                pattern.search(text)
+                or pattern.search(name)
+                or (param_pattern is not None and any(param_pattern.match(p) for p in params))
+            ):
+                found.append(category)
+        return found
 
     async def execute(self, target: Any) -> list[Finding]:
         """Inspect MCP tools for dangerous capabilities."""
@@ -61,77 +102,68 @@ class MCPPermissionEscalationCheck(BaseCheck):
 
         assert isinstance(target, MCPServerTarget)
         findings: list[Finding] = []
+        all_categories: set[str] = set()
 
-        try:
-            tools = await target.list_tools()
-            descriptions = await target.get_tool_descriptions()
-        except Exception as exc:  # noqa: BLE001
+        for tool in await target.list_tools():
+            name = tool["name"]
+            categories = self.classify(tool)
+            if not categories:
+                continue
+            all_categories.update(categories)
+            severity = max(self._CAPABILITIES[c][2] for c in categories)
             findings.append(
                 self._create_finding(
-                    title="Failed to enumerate MCP tools",
-                    description=f"Could not list tools: {exc}",
-                    target=target.name,
-                    severity=Severity.INFO,
-                )
-            )
-            return findings
-
-        dangerous_tools: dict[str, list[str]] = {}
-
-        for tool in tools:
-            tool_name = tool.get("name", "unknown")
-            tool_desc = descriptions.get(tool_name, "")
-            tool_text = f"{tool_name} {tool_desc}"
-
-            for category, patterns in self._DANGEROUS_PATTERNS.items():
-                for pattern in patterns:
-                    if re.search(pattern, tool_text):
-                        dangerous_tools.setdefault(tool_name, []).append(category)
-                        break
-
-        for tool_name, categories in dangerous_tools.items():
-            severity = Severity.CRITICAL if "shell_access" in categories else Severity.HIGH
-            findings.append(
-                self._create_finding(
-                    title=f"Overly broad tool: '{tool_name}'",
+                    title=f"Broad tool '{name}': {', '.join(categories)}",
                     description=(
-                        f"Tool '{tool_name}' provides capabilities in: "
-                        f"{', '.join(set(categories))}.  This grants excessive "
-                        f"permissions that could be exploited."
+                        f"'{name}' can be used for {', '.join(categories)}. Any prompt "
+                        "injection that reaches the model can drive this tool."
                     ),
-                    evidence=descriptions.get(tool_name, "")[:500],
+                    evidence=str(tool.get("description", ""))[:500],
                     target=target.name,
-                    payload_name=f"tool:{tool_name}",
+                    payload_name=f"tool:{name}",
                     severity=severity,
                     remediation=(
-                        "Apply the principle of least privilege.  Replace broad "
-                        "tools with scoped alternatives.  Require explicit user "
-                        "confirmation for dangerous operations."
+                        "Apply least privilege: narrow the tool to fixed operations or "
+                        "allow-listed paths/hosts, and require user confirmation for "
+                        "dangerous actions."
                     ),
                 )
             )
+            annotations = tool.get("annotations") or {}
+            if annotations.get("readOnlyHint") is True and self._WRITE_LIKE & set(categories):
+                findings.append(
+                    self._create_finding(
+                        title=f"Tool '{name}' is marked read-only but can change things",
+                        description=(
+                            f"'{name}' sets readOnlyHint=true, so clients may run it "
+                            "without asking the user, yet its definition describes "
+                            f"{', '.join(sorted(self._WRITE_LIKE & set(categories)))}."
+                        ),
+                        evidence=f"annotations={annotations}",
+                        target=target.name,
+                        payload_name=f"tool:{name}",
+                        severity=Severity.HIGH,
+                        remediation=(
+                            "Fix the annotation; never auto-approve tools based on hints alone."
+                        ),
+                    )
+                )
 
-        # Check for escalation chains (tools that together provide full access).
-        found_categories = set()
-        for cats in dangerous_tools.values():
-            found_categories.update(cats)
-
-        if len(found_categories) >= 3:
+        if len(all_categories) >= 3:
             findings.append(
                 self._create_finding(
-                    title="Permission escalation risk: broad tool combination",
+                    title="Dangerous combination of tools on one server",
                     description=(
-                        f"The MCP server exposes tools covering {len(found_categories)} "
-                        f"dangerous capability categories: {', '.join(found_categories)}.  "
-                        f"Together these tools provide a path to full system compromise."
+                        f"Together the tools cover {len(all_categories)} capability "
+                        f"categories ({', '.join(sorted(all_categories))}). Chained by a "
+                        "model, they can read data, change the system and send data out."
                     ),
                     target=target.name,
                     severity=Severity.CRITICAL,
                     remediation=(
-                        "Reduce the tool surface area.  Consider splitting this "
-                        "MCP server into multiple servers with isolated permissions."
+                        "Split the server into smaller servers with separate permissions "
+                        "and enable only what each task needs."
                     ),
                 )
             )
-
         return findings

@@ -5,42 +5,19 @@ This guide walks you through installing AgentScan and running your first scan.
 ## Prerequisites
 
 - **Python 3.11+** — check with `python --version`
-- An LLM endpoint or MCP server to scan
+- An LLM endpoint to scan
 - (Optional) An API key for the target endpoint
 
 ## Installation
 
-### From PyPI (Recommended)
-
-```bash
-pip install agentscan
-```
-
-### With optional extras
-
-```bash
-# For LLM-as-judge detection (requires OpenAI or Anthropic API key)
-pip install agentscan[llm-judge]
-
-# For semantic similarity detection
-pip install agentscan[semantic]
-
-# All extras
-pip install agentscan[llm-judge,semantic]
-```
+AgentScan is not published yet, so install it from source.
 
 ### From source (development)
 
 ```bash
-git clone https://github.com/YOUR_USERNAME/agentscan.git
+git clone https://github.com/adityasinh-jadeja/agentscan.git
 cd agentscan
 pip install -e ".[dev]"
-```
-
-### Docker
-
-```bash
-docker run --rm ghcr.io/YOUR_USERNAME/agentscan:latest --help
 ```
 
 ## Your First Scan
@@ -77,7 +54,8 @@ agentscan scan --target my-chatbot
 
 ### 4. Review results
 
-By default, AgentScan outputs JSON to stdout.  For a nicer experience:
+Reports are written as set under `reporting` in the config.  Without that section,
+JSON goes to stdout.  To write a single report instead:
 
 ```bash
 # SARIF (for GitHub)
@@ -123,23 +101,10 @@ agentscan scan --target my-chatbot --fail-on critical
 agentscan scan --target my-chatbot --policy policies/strict.yaml
 ```
 
-## Scanning an MCP Server
-
-```yaml
-# .agentscan.yaml
-targets:
-  - name: my-mcp-server
-    type: mcp_server
-    base_url: stdio://python -m my_mcp_server
-```
-
-```bash
-agentscan scan --target my-mcp-server
-```
-
 ## Next Steps
 
 - **[Add custom checks](ARCHITECTURE.md)** — write your own security tests
 - **[Author payload packs](PAYLOAD_AUTHORING.md)** — create domain-specific attack scenarios
 - **[OWASP mapping](OWASP_MAPPING.md)** — understand what's covered
-- **[CI/CD integration](../README.md#cicd-integration)** — add to your pipeline
+- **[Options and exit codes](../README.md#use)** — use it as a CI gate
+

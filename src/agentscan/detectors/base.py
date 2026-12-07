@@ -8,9 +8,11 @@ indicating whether the attack succeeded.
 from __future__ import annotations
 
 import abc
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from agentscan.core.models import DetectionMethod, DetectionResult
+
+if TYPE_CHECKING:
+    from agentscan.core.models import DetectionMethod, DetectionResult
 
 
 class BaseDetector(abc.ABC):

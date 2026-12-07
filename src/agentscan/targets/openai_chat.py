@@ -8,13 +8,16 @@ per-``conversation_id`` message histories.
 from __future__ import annotations
 
 import uuid
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
 
-from agentscan.core.config import TargetConfig
 from agentscan.core.models import PayloadStep, TargetType
 from agentscan.targets.base import BaseTarget
+
+
+if TYPE_CHECKING:
+    from agentscan.core.config import TargetConfig
 
 
 class OpenAIChatTarget(BaseTarget):
@@ -23,7 +26,6 @@ class OpenAIChatTarget(BaseTarget):
     Features:
     * Configurable ``base_url``, ``api_key``, ``model``, and extra headers.
     * Per-``conversation_id`` message history for multi-turn interactions.
-    * Automatic retries with exponential back-off (delegated to ``httpx``).
     * Timeout enforcement.
     """
 
@@ -51,12 +53,11 @@ class OpenAIChatTarget(BaseTarget):
             **self._config.headers,
         }
         if self._config.api_key is not None:
-            headers["Authorization"] = (
-                f"Bearer {self._config.api_key.get_secret_value()}"
-            )
+            headers["Authorization"] = f"Bearer {self._config.api_key.get_secret_value()}"
 
         self._client = httpx.AsyncClient(
-            base_url=self._config.base_url.rstrip("/"),
+            # Many compatible servers document their base URL with /v1 included.
+            base_url=self._config.base_url.rstrip("/").removesuffix("/v1"),
             headers=headers,
             timeout=httpx.Timeout(self._config.timeout),
         )
@@ -155,15 +156,9 @@ class OpenAIChatTarget(BaseTarget):
             "messages": messages,
         }
 
-        response = self._client.post("/v1/chat/completions", json=payload)
-        resp = await response if hasattr(response, "__await__") else response  # type: ignore[misc]
-
-        # httpx returns a Response; handle both sync and async transparently.
-        if isinstance(resp, httpx.Response):
-            resp.raise_for_status()
-            data = resp.json()
-        else:
-            data = resp  # pragma: no cover
+        resp = await self._client.post("/v1/chat/completions", json=payload)
+        resp.raise_for_status()
+        data = resp.json()
 
         return self._extract_content(data)
 

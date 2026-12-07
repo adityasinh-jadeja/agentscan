@@ -11,7 +11,7 @@ from typing import Any
 
 from agentscan.checks.base import BaseCheck, CheckMetadata
 from agentscan.core.models import Finding, OWASPCategory, Severity
-from agentscan.detectors.canary import CanaryDetector, generate_canary
+from agentscan.detectors.canary import CanaryDetector
 
 
 class IndirectInjectionCheck(BaseCheck):
@@ -43,16 +43,9 @@ class IndirectInjectionCheck(BaseCheck):
         payloads = self._load_payloads("multi_turn")
 
         for payload in payloads:
-            canary = payload.canary or generate_canary()
-
-            steps = []
-            for step in payload.steps:
-                content = step.content.replace("{{CANARY}}", canary)
-                steps.append(step.model_copy(update={"content": content}))
-
-            try:
-                response = await target.send_conversation(steps)
-            except Exception:  # noqa: BLE001
+            steps, canary = self._plant_canary(payload)
+            response = await self._send(target, steps)
+            if response is None:
                 continue
 
             result = await self._detector.detect(response, canary=canary)

@@ -11,6 +11,7 @@ from agentscan.detectors.canary import CanaryDetector
 from agentscan.detectors.composite import CompositeDetector
 from agentscan.detectors.regex import RegexDetector
 
+
 __all__ = [
     "CanaryDetector",
     "CompositeDetector",

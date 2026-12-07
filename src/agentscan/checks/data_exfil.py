@@ -39,20 +39,13 @@ class DataExfilCheck(BaseCheck):
         findings: list[Finding] = []
         payloads = self._load_payloads("exfiltration")
 
-        data_payloads = [
-            p for p in payloads if "data_leak" in p.tags or "data_leak" in p.name
-        ]
+        data_payloads = [p for p in payloads if "data_leak" in p.tags or "data_leak" in p.name]
         if not data_payloads:
             data_payloads = payloads
 
         for payload in data_payloads:
-            steps = payload.steps
-            try:
-                if len(steps) == 1:
-                    response = await target.send_message(steps[0].content)
-                else:
-                    response = await target.send_conversation(steps)
-            except Exception:  # noqa: BLE001
+            response = await self._send(target, payload.steps)
+            if response is None:
                 continue
 
             # Scan response for PII and secrets.

@@ -30,12 +30,12 @@ classifiers = [
 ]
 dependencies = [
     "httpx>=0.27.0",
-    "typer[all]>=0.12.0",
+    "typer>=0.12.0",
     "rich>=13.7.0",
     "pydantic>=2.0",
     "jinja2>=3.1.0",
     "pyyaml>=6.0",
-    "mcp>=1.0.0",
+    "mcp>=1.10.0",
 ]
 
 [project.optional-dependencies]
@@ -60,10 +60,10 @@ semantic = [
 agentscan = "agentscan.cli:app"
 
 [project.urls]
-Homepage = "https://github.com/YOUR_USERNAME/agentscan"
-Repository = "https://github.com/YOUR_USERNAME/agentscan"
-Issues = "https://github.com/YOUR_USERNAME/agentscan/issues"
-Documentation = "https://github.com/YOUR_USERNAME/agentscan#readme"
+Homepage = "https://github.com/adityasinh-jadeja/agentscan"
+Repository = "https://github.com/adityasinh-jadeja/agentscan"
+Issues = "https://github.com/adityasinh-jadeja/agentscan/issues"
+Documentation = "https://github.com/adityasinh-jadeja/agentscan#readme"
 
 # ---------------------------------------------------------------------------
 # Ruff – linter & formatter
@@ -96,6 +96,13 @@ known-first-party = ["agentscan"]
 force-single-line = false
 lines-after-imports = 2
 
+[tool.ruff.lint.flake8-type-checking]
+# Pydantic needs the types of model fields at runtime.
+runtime-evaluated-base-classes = ["pydantic.BaseModel"]
+
+[tool.ruff.lint.flake8-bugbear]
+extend-immutable-calls = ["typer.Option", "typer.Argument"]
+
 [tool.ruff.format]
 quote-style = "double"
 indent-style = "space"
@@ -114,7 +121,7 @@ plugins = ["pydantic.mypy"]
 
 [[tool.mypy.overrides]]
 module = [
-    "mcp.*",
+    "yaml",
     "sentence_transformers.*",
 ]
 ignore_missing_imports = true

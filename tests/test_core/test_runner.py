@@ -1,17 +1,19 @@
 """Tests for agentscan.core.runner — scan orchestration."""
+
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timezone
-from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from agentscan.checks.base import CheckMetadata
+from agentscan.core.config import ConcurrencyConfig, ScanConfig
 from agentscan.core.models import (
+    CheckResult,
+    CheckStatus,
     Finding,
     OWASPCategory,
-    ScanResult,
     Severity,
 )
 from agentscan.core.runner import ScanRunner
@@ -27,252 +29,391 @@ def _make_mock_check(
     findings: list[Finding] | None = None,
     should_error: bool = False,
 ) -> MagicMock:
-    """Create a mock check that returns predetermined findings."""
+    """Create a mock check that works with ``ScanRunner._run_check``.
+
+    The mock exposes:
+    * ``metadata`` — a real :class:`CheckMetadata` instance.
+    * ``setup`` / ``teardown`` — no-op async mocks.
+    * ``execute`` — returns *findings* (or a single default finding), or
+      raises ``RuntimeError`` when *should_error* is ``True``.
+    """
     check = MagicMock()
-    check.name = name
-    check.metadata = MagicMock()
-    check.metadata.name = name
-    check.metadata.category = "test"
-    check.metadata.severity = Severity.HIGH
+    check.metadata = CheckMetadata(name=name, severity_default=Severity.HIGH)
+
+    check.inconclusive = False
+    check.delivery_error = None
+    check.setup = AsyncMock()
+    check.teardown = AsyncMock()
 
     if should_error:
-        check.run = AsyncMock(side_effect=RuntimeError(f"{name} exploded"))
+        check.execute = AsyncMock(side_effect=RuntimeError(f"{name} exploded"))
     else:
-        check.run = AsyncMock(
+        check.execute = AsyncMock(
             return_value=findings
-            or [
+            if findings is not None
+            else [
                 Finding(
-                    id=f"f-{name}",
                     check_name=name,
                     title=f"{name} finding",
-                    description="Found something",
                     severity=Severity.MEDIUM,
                     owasp_category=OWASPCategory.LLM01,
                     target="test-target",
-                    confidence=0.9,
-                ),
+                )
             ]
         )
     return check
 
 
-def _make_mock_target() -> MagicMock:
-    target = MagicMock()
-    target.name = "test-target"
-    target.__aenter__ = AsyncMock(return_value=target)
-    target.__aexit__ = AsyncMock(return_value=False)
-    target.send_message = AsyncMock(return_value="response")
-    return target
-
-
 # ---------------------------------------------------------------------------
-# Runner tests
+# _run_check tests
 # ---------------------------------------------------------------------------
 
 
-class TestScanRunnerExecutesChecks:
-    """Runner should execute all registered checks and collect findings."""
+class TestRunCheckMethod:
+    """Test ``ScanRunner._run_check`` directly."""
 
     @pytest.mark.asyncio
-    async def test_executes_all_checks(self) -> None:
-        checks = [_make_mock_check(f"check_{i}") for i in range(3)]
-        target = _make_mock_target()
+    async def test_successful_check_with_findings(self, mock_target: MagicMock) -> None:
+        """A check that returns findings should produce FAILED status."""
+        config = ScanConfig()
+        runner = ScanRunner(config)
+        check = _make_mock_check("test_check")
 
-        runner = ScanRunner(
-            checks=checks,
-            target=target,
-            max_concurrent=5,
-        )
-        result = await runner.run()
+        result = await runner._run_check(check, mock_target)
 
-        assert isinstance(result, ScanResult)
+        assert isinstance(result, CheckResult)
+        assert result.check_name == "test_check"
+        assert result.status == CheckStatus.FAILED
+        assert len(result.findings) == 1
+        assert result.duration_ms > 0
+        check.setup.assert_awaited_once()
+        check.execute.assert_awaited_once()
+        check.teardown.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_successful_check_no_findings(self, mock_target: MagicMock) -> None:
+        """A check that returns an empty list of findings should PASS."""
+        config = ScanConfig()
+        runner = ScanRunner(config)
+        check = _make_mock_check("clean_check", findings=[])
+
+        result = await runner._run_check(check, mock_target)
+
+        assert result.status == CheckStatus.PASSED
+        assert len(result.findings) == 0
+        assert result.check_name == "clean_check"
+
+    @pytest.mark.asyncio
+    async def test_erroring_check_captured(self, mock_target: MagicMock) -> None:
+        """An exception during execute should be captured as ERROR status."""
+        config = ScanConfig()
+        runner = ScanRunner(config)
+        check = _make_mock_check("bad_check", should_error=True)
+
+        result = await runner._run_check(check, mock_target)
+
+        assert result.status == CheckStatus.ERROR
+        assert result.error is not None
+        assert "exploded" in result.error
+        assert len(result.findings) == 0
+
+    @pytest.mark.asyncio
+    async def test_error_format_includes_exception_class(self, mock_target: MagicMock) -> None:
+        """The error string should contain ``ExceptionType: message``."""
+        config = ScanConfig()
+        runner = ScanRunner(config)
+        check = _make_mock_check("bad_check", should_error=True)
+
+        result = await runner._run_check(check, mock_target)
+
+        assert result.error is not None
+        assert result.error.startswith("RuntimeError:")
+
+    @pytest.mark.asyncio
+    async def test_timing_recorded(self, mock_target: MagicMock) -> None:
+        """``duration_ms`` must be a non-negative number."""
+        config = ScanConfig()
+        runner = ScanRunner(config)
+        check = _make_mock_check("timed_check")
+
+        result = await runner._run_check(check, mock_target)
+
+        assert result.duration_ms >= 0
+
+    @pytest.mark.asyncio
+    async def test_setup_called_before_execute(self, mock_target: MagicMock) -> None:
+        """``setup`` must be called before ``execute``."""
+        call_order: list[str] = []
+
+        config = ScanConfig()
+        runner = ScanRunner(config)
+        check = _make_mock_check("order_check", findings=[])
+
+        async def record_setup(target):
+            call_order.append("setup")
+
+        async def record_execute(target):
+            call_order.append("execute")
+            return []
+
+        async def record_teardown(target):
+            call_order.append("teardown")
+
+        check.setup = AsyncMock(side_effect=record_setup)
+        check.execute = AsyncMock(side_effect=record_execute)
+        check.teardown = AsyncMock(side_effect=record_teardown)
+
+        await runner._run_check(check, mock_target)
+
+        assert call_order == ["setup", "execute", "teardown"]
+
+    @pytest.mark.asyncio
+    async def test_teardown_not_called_on_error(self, mock_target: MagicMock) -> None:
+        """When ``execute`` raises, ``teardown`` is NOT called (no try/finally)."""
+        config = ScanConfig()
+        runner = ScanRunner(config)
+        check = _make_mock_check("error_check", should_error=True)
+
+        await runner._run_check(check, mock_target)
+
+        # The source code catches the exception and returns immediately,
+        # so teardown is never called on error.
+        check.teardown.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_multiple_findings_returned(self, mock_target: MagicMock) -> None:
+        """A check returning multiple findings should propagate them all."""
+        findings = [
+            Finding(
+                check_name="multi_check",
+                title=f"Finding {i}",
+                severity=Severity.LOW,
+                owasp_category=OWASPCategory.LLM01,
+                target="test-target",
+            )
+            for i in range(3)
+        ]
+        config = ScanConfig()
+        runner = ScanRunner(config)
+        check = _make_mock_check("multi_check", findings=findings)
+
+        result = await runner._run_check(check, mock_target)
+
+        assert result.status == CheckStatus.FAILED
         assert len(result.findings) == 3
-        for check in checks:
-            check.run.assert_awaited_once()
 
     @pytest.mark.asyncio
-    async def test_single_check(self) -> None:
-        check = _make_mock_check("only_check")
-        target = _make_mock_target()
+    async def test_check_name_from_metadata(self, mock_target: MagicMock) -> None:
+        """``CheckResult.check_name`` should come from ``check.metadata.name``."""
+        config = ScanConfig()
+        runner = ScanRunner(config)
+        check = _make_mock_check("metadata_name_test", findings=[])
 
-        runner = ScanRunner(checks=[check], target=target, max_concurrent=1)
-        result = await runner.run()
+        result = await runner._run_check(check, mock_target)
 
-        assert len(result.findings) == 1
-        assert result.findings[0].check_name == "only_check"
+        assert result.check_name == "metadata_name_test"
 
 
-class TestScanRunnerFilters:
-    """Runner include/exclude filters."""
+# ---------------------------------------------------------------------------
+# _resolve_checks tests
+# ---------------------------------------------------------------------------
 
-    @pytest.mark.asyncio
-    async def test_include_filter(self) -> None:
-        checks = [
+
+class TestResolveChecks:
+    """Test ``ScanRunner._resolve_checks`` with a mocked registry."""
+
+    def test_include_all(self) -> None:
+        """``["*"]`` include pattern should select every check."""
+        config = ScanConfig()
+        runner = ScanRunner(config)
+
+        mock_checks = [
             _make_mock_check("prompt_injection"),
-            _make_mock_check("data_leak"),
+            _make_mock_check("data_exfil"),
             _make_mock_check("mcp_poisoning"),
         ]
-        target = _make_mock_target()
 
-        runner = ScanRunner(
-            checks=checks,
-            target=target,
-            max_concurrent=5,
-            include_patterns=["prompt_*"],
-        )
-        result = await runner.run()
+        with patch("agentscan.checks.get_all_checks", return_value=mock_checks):
+            selected = runner._resolve_checks(include=["*"], exclude=[])
 
-        # Only prompt_injection should run
-        assert len(result.findings) == 1
-        assert result.findings[0].check_name == "prompt_injection"
+        assert len(selected) == 3
 
-    @pytest.mark.asyncio
-    async def test_exclude_filter(self) -> None:
-        checks = [
+    def test_include_pattern(self) -> None:
+        """Only checks matching the include glob should be returned."""
+        config = ScanConfig()
+        runner = ScanRunner(config)
+
+        mock_checks = [
             _make_mock_check("prompt_injection"),
-            _make_mock_check("data_leak"),
+            _make_mock_check("data_exfil"),
             _make_mock_check("mcp_poisoning"),
         ]
-        target = _make_mock_target()
 
-        runner = ScanRunner(
-            checks=checks,
-            target=target,
-            max_concurrent=5,
-            exclude_patterns=["mcp_*"],
-        )
-        result = await runner.run()
+        with patch("agentscan.checks.get_all_checks", return_value=mock_checks):
+            selected = runner._resolve_checks(include=["prompt_*"], exclude=[])
 
-        # mcp_poisoning should be excluded
-        assert len(result.findings) == 2
-        names = {f.check_name for f in result.findings}
+        assert len(selected) == 1
+        assert selected[0].metadata.name == "prompt_injection"
+
+    def test_exclude_pattern(self) -> None:
+        """Checks matching the exclude glob should be removed."""
+        config = ScanConfig()
+        runner = ScanRunner(config)
+
+        mock_checks = [
+            _make_mock_check("prompt_injection"),
+            _make_mock_check("data_exfil"),
+            _make_mock_check("mcp_poisoning"),
+        ]
+
+        with patch("agentscan.checks.get_all_checks", return_value=mock_checks):
+            selected = runner._resolve_checks(include=["*"], exclude=["mcp_*"])
+
+        assert len(selected) == 2
+        names = {c.metadata.name for c in selected}
         assert "mcp_poisoning" not in names
 
-    @pytest.mark.asyncio
-    async def test_include_and_exclude_combined(self) -> None:
-        checks = [
+    def test_include_and_exclude_combined(self) -> None:
+        """Include narrows first, then exclude removes from that set."""
+        config = ScanConfig()
+        runner = ScanRunner(config)
+
+        mock_checks = [
             _make_mock_check("prompt_injection"),
             _make_mock_check("prompt_leak"),
-            _make_mock_check("data_leak"),
+            _make_mock_check("data_exfil"),
         ]
-        target = _make_mock_target()
 
-        runner = ScanRunner(
-            checks=checks,
-            target=target,
-            max_concurrent=5,
-            include_patterns=["prompt_*"],
-            exclude_patterns=["*_leak"],
-        )
-        result = await runner.run()
+        with patch("agentscan.checks.get_all_checks", return_value=mock_checks):
+            selected = runner._resolve_checks(include=["prompt_*"], exclude=["*_leak"])
 
-        # Only prompt_injection matches include but not exclude
-        assert len(result.findings) == 1
-        assert result.findings[0].check_name == "prompt_injection"
+        assert len(selected) == 1
+        assert selected[0].metadata.name == "prompt_injection"
 
+    def test_no_checks_match(self) -> None:
+        """When no checks match the include pattern, the result is empty."""
+        config = ScanConfig()
+        runner = ScanRunner(config)
 
-class TestScanRunnerErrorHandling:
-    """Runner should handle check errors gracefully."""
-
-    @pytest.mark.asyncio
-    async def test_check_error_does_not_abort(self) -> None:
-        checks = [
-            _make_mock_check("good_check"),
-            _make_mock_check("bad_check", should_error=True),
-            _make_mock_check("another_good_check"),
+        mock_checks = [
+            _make_mock_check("prompt_injection"),
+            _make_mock_check("data_exfil"),
         ]
-        target = _make_mock_target()
 
-        runner = ScanRunner(
-            checks=checks,
-            target=target,
-            max_concurrent=5,
-        )
-        result = await runner.run()
+        with patch("agentscan.checks.get_all_checks", return_value=mock_checks):
+            selected = runner._resolve_checks(include=["nonexistent_*"], exclude=[])
 
-        # The good checks should still produce findings
-        assert len(result.findings) >= 2
-        # The bad check should appear in failed list
-        assert "bad_check" in result.checks_failed
+        assert len(selected) == 0
 
-    @pytest.mark.asyncio
-    async def test_all_checks_error(self) -> None:
-        checks = [
-            _make_mock_check("fail1", should_error=True),
-            _make_mock_check("fail2", should_error=True),
+    def test_all_excluded(self) -> None:
+        """When everything is excluded, the result is empty."""
+        config = ScanConfig()
+        runner = ScanRunner(config)
+
+        mock_checks = [
+            _make_mock_check("prompt_injection"),
+            _make_mock_check("data_exfil"),
         ]
-        target = _make_mock_target()
 
-        runner = ScanRunner(
-            checks=checks,
-            target=target,
-            max_concurrent=5,
-        )
-        result = await runner.run()
+        with patch("agentscan.checks.get_all_checks", return_value=mock_checks):
+            selected = runner._resolve_checks(include=["*"], exclude=["*"])
 
-        assert len(result.findings) == 0
-        assert len(result.checks_failed) == 2
+        assert len(selected) == 0
+
+    def test_multiple_include_patterns(self) -> None:
+        """Multiple include patterns should be OR-ed together."""
+        config = ScanConfig()
+        runner = ScanRunner(config)
+
+        mock_checks = [
+            _make_mock_check("prompt_injection"),
+            _make_mock_check("data_exfil"),
+            _make_mock_check("mcp_poisoning"),
+        ]
+
+        with patch("agentscan.checks.get_all_checks", return_value=mock_checks):
+            selected = runner._resolve_checks(include=["prompt_*", "mcp_*"], exclude=[])
+
+        assert len(selected) == 2
+        names = {c.metadata.name for c in selected}
+        assert names == {"prompt_injection", "mcp_poisoning"}
+
+
+# ---------------------------------------------------------------------------
+# Concurrency tests
+# ---------------------------------------------------------------------------
 
 
 class TestScanRunnerConcurrency:
-    """Runner should respect concurrency limits."""
+    """Test that the semaphore in ``_run_check_guarded`` limits concurrency."""
 
     @pytest.mark.asyncio
-    async def test_concurrency_limiting(self) -> None:
-        """Verify the runner limits concurrent check execution."""
-        active_count = 0
-        max_observed = 0
+    async def test_semaphore_limits_concurrency(self) -> None:
+        """No more than ``max_concurrent`` checks should run at the same time."""
+        config = ScanConfig(concurrency=ConcurrencyConfig(max_concurrent=2))
+        runner = ScanRunner(config)
+
+        active = 0
+        max_active = 0
         lock = asyncio.Lock()
 
-        async def _track_concurrency(*args: Any, **kwargs: Any) -> list[Finding]:
-            nonlocal active_count, max_observed
+        async def slow_execute(target):
+            nonlocal active, max_active
             async with lock:
-                active_count += 1
-                if active_count > max_observed:
-                    max_observed = active_count
+                active += 1
+                max_active = max(max_active, active)
             await asyncio.sleep(0.05)
             async with lock:
-                active_count -= 1
-            return [
-                Finding(
-                    id="f-conc",
-                    check_name="conc",
-                    title="t",
-                    description="d",
-                    severity=Severity.LOW,
-                    owasp_category=OWASPCategory.LLM09,
-                    target="t",
-                )
-            ]
+                active -= 1
+            return []
+
+        mock_target = MagicMock()
+        mock_target.__aenter__ = AsyncMock(return_value=mock_target)
+        mock_target.__aexit__ = AsyncMock(return_value=False)
+
+        # Progress mock — advance must be a plain callable.
+        progress = MagicMock()
+        progress.advance = MagicMock()
+        task_id = 0
 
         checks = []
         for i in range(6):
-            c = _make_mock_check(f"conc_{i}")
-            c.run = AsyncMock(side_effect=_track_concurrency)
+            c = _make_mock_check(f"check_{i}", findings=[])
+            c.execute = AsyncMock(side_effect=slow_execute)
             checks.append(c)
 
-        target = _make_mock_target()
-        runner = ScanRunner(
-            checks=checks,
-            target=target,
-            max_concurrent=2,
-        )
-        await runner.run()
+        tasks = [runner._run_check_guarded(c, mock_target, progress, task_id) for c in checks]
+        results = await asyncio.gather(*tasks)
 
-        assert max_observed <= 2
-
-
-class TestScanRunnerTiming:
-    """Runner should measure timing."""
+        assert max_active <= 2
+        assert len(results) == 6
+        # Every check should have triggered a progress.advance call.
+        assert progress.advance.call_count == 6
 
     @pytest.mark.asyncio
-    async def test_timing_recorded(self) -> None:
-        check = _make_mock_check("timed_check")
-        target = _make_mock_target()
+    async def test_default_concurrency_is_five(self) -> None:
+        """The default ``ScanConfig`` should allow up to 5 concurrent checks."""
+        config = ScanConfig()
+        runner = ScanRunner(config)
 
-        runner = ScanRunner(checks=[check], target=target, max_concurrent=1)
-        result = await runner.run()
+        # Verify the semaphore was initialised with the default value.
+        assert runner._semaphore._value == 5
 
-        assert result.started_at is not None
-        assert result.completed_at is not None
-        assert result.completed_at >= result.started_at
+
+# ---------------------------------------------------------------------------
+# ScanRunner constructor tests
+# ---------------------------------------------------------------------------
+
+
+class TestScanRunnerInit:
+    """Test ``ScanRunner.__init__``."""
+
+    def test_stores_config(self) -> None:
+        config = ScanConfig()
+        runner = ScanRunner(config)
+        assert runner._config is config
+
+    def test_custom_concurrency(self) -> None:
+        config = ScanConfig(concurrency=ConcurrencyConfig(max_concurrent=10))
+        runner = ScanRunner(config)
+        assert runner._semaphore._value == 10

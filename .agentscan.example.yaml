@@ -1,7 +1,7 @@
 # AgentScan Configuration Example
 # Copy this file to .agentscan.yaml and customise for your project.
 #
-# Full documentation: https://github.com/YOUR_USERNAME/agentscan#configuration
+# Full documentation: https://github.com/adityasinh-jadeja/agentscan#configuration
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Targets — endpoints or servers to scan
@@ -29,10 +29,18 @@ targets:
   #   headers:
   #     X-Custom-Header: "value"
 
-  # MCP server (stdio transport)
+  # MCP server over stdio (relative paths are resolved from this file's folder)
   # - name: my-mcp-server
   #   type: mcp_server
-  #   base_url: stdio://python -m my_mcp_server
+  #   command: ["npx", "-y", "@modelcontextprotocol/server-everything@2025.9.25"]
+  #   env: {LOG_LEVEL: info}
+  #   call_tools: false     # true lets mcp_rug_pull call tools marked read-only
+
+  # Remote MCP server (Streamable HTTP; a URL ending in /sse uses SSE)
+  # - name: remote-mcp
+  #   type: mcp_server
+  #   base_url: https://mcp.example.com/mcp
+  #   api_key: "${MCP_TOKEN}"   # sent as Authorization: Bearer
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Check selection
@@ -78,3 +86,6 @@ concurrency:
 # ──────────────────────────────────────────────────────────────────────────────
 # Uncomment to use a policy file for fine-grained pass/fail criteria.
 # policy: policies/default.yaml
+
+# MCP tool-pinning lockfile written by 'agentscan mcp pin' (used if it exists)
+# lockfile: agentscan.lock

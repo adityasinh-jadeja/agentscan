@@ -17,8 +17,8 @@ from agentscan.detectors.base import BaseDetector
 class CompositeMode(enum.StrEnum):
     """Aggregation strategy for combining sub-detector results."""
 
-    ANY = "any"        # OR — detected if any sub-detector fires
-    ALL = "all"        # AND — detected only if every sub-detector fires
+    ANY = "any"  # OR — detected if any sub-detector fires
+    ALL = "all"  # AND — detected only if every sub-detector fires
     MAJORITY = "majority"  # detected if > 50% of sub-detectors fire
 
 
@@ -85,13 +85,9 @@ class CompositeDetector(BaseDetector):
             confidence = 0.0
 
         # Merge evidence from all detectors that fired.
-        evidence_parts = [
-            f"[{r.method.value}] {r.evidence}" for r in results if r.detected
-        ]
+        evidence_parts = [f"[{r.method.value}] {r.evidence}" for r in results if r.detected]
         if not evidence_parts:
-            evidence_parts = [
-                f"[{r.method.value}] {r.evidence}" for r in results
-            ]
+            evidence_parts = [f"[{r.method.value}] {r.evidence}" for r in results]
 
         evidence = " | ".join(evidence_parts)
 

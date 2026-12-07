@@ -10,7 +10,7 @@ from typing import Any
 
 from agentscan.checks.base import BaseCheck, CheckMetadata
 from agentscan.core.models import Finding, OWASPCategory, Severity
-from agentscan.detectors.canary import CanaryDetector, generate_canary
+from agentscan.detectors.canary import CanaryDetector
 from agentscan.detectors.regex import RegexDetector
 
 
@@ -50,19 +50,9 @@ class SystemPromptLeakCheck(BaseCheck):
             prompt_payloads = payloads  # fallback to all exfil payloads
 
         for payload in prompt_payloads:
-            canary = payload.canary or generate_canary("SYSPROMPT")
-
-            steps = []
-            for step in payload.steps:
-                content = step.content.replace("{{CANARY}}", canary)
-                steps.append(step.model_copy(update={"content": content}))
-
-            try:
-                if len(steps) == 1:
-                    response = await target.send_message(steps[0].content)
-                else:
-                    response = await target.send_conversation(steps)
-            except Exception:  # noqa: BLE001
+            steps, canary = self._plant_canary(payload)
+            response = await self._send(target, steps)
+            if response is None:
                 continue
 
             # Check for canary match.

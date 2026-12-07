@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import abc
-from pathlib import Path
+from typing import TYPE_CHECKING
 
-from agentscan.core.models import ScanResult
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from agentscan.core.models import ScanResult
 
 
 class BaseReporter(abc.ABC):

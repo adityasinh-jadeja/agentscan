@@ -10,8 +10,9 @@ fail_on: high
 
 rules:
   - check: "prompt_injection"
-    max_severity: high
+    fail_on: high
   - check: "system_prompt_leak"
-    max_severity: high
+    fail_on: high
   - check: "mcp_*"
-    max_severity: high
+    fail_on: high
+

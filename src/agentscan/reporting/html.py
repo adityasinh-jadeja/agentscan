@@ -3,9 +3,14 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from agentscan.core.models import ScanResult
 from agentscan.reporting.base import BaseReporter
+
+
+if TYPE_CHECKING:
+    from agentscan.core.models import ScanResult
+
 
 _DEFAULT_TEMPLATE = """\
 <!DOCTYPE html>
@@ -44,12 +49,14 @@ _DEFAULT_TEMPLATE = """\
 </head>
 <body>
   <h1>🔍 AgentScan Report</h1>
-  <p>Target: <strong>{{ result.target_name }}</strong> · Duration: {{ "%.1f"|format(result.duration_ms / 1000) }}s</p>
+  <p>Target: <strong>{{ result.target_name }}</strong>
+    · Duration: {{ "%.1f"|format(result.duration_ms / 1000) }}s</p>
 
   <div class="summary">
     <div class="card">
       <div class="label">Status</div>
-      <div class="value {{ 'pass' if result.passed else 'fail' }}">{{ "PASS" if result.passed else "FAIL" }}</div>
+      <div class="value {{ 'pass' if result.passed else 'fail' }}">
+        {{ "PASS" if result.passed else "FAIL" }}</div>
     </div>
     <div class="card">
       <div class="label">Findings</div>
@@ -96,7 +103,7 @@ class HTMLReporter(BaseReporter):
     """Generate an HTML report from a scan result."""
 
     async def generate(self, result: ScanResult, output: Path) -> Path:
-        from jinja2 import Template
+        from jinja2 import Environment
 
         import agentscan
 
@@ -108,7 +115,8 @@ class HTMLReporter(BaseReporter):
         severity_order = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}
         all_findings.sort(key=lambda f: severity_order.get(f.severity.value, 5))
 
-        template = Template(_DEFAULT_TEMPLATE)
+        # Evidence is untrusted model output, so it must be escaped.
+        template = Environment(autoescape=True).from_string(_DEFAULT_TEMPLATE)
         html = template.render(
             result=result,
             all_findings=all_findings,

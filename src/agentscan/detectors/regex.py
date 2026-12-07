@@ -13,6 +13,7 @@ from typing import Any
 from agentscan.core.models import DetectionMethod, DetectionResult
 from agentscan.detectors.base import BaseDetector
 
+
 # ---------------------------------------------------------------------------
 # Built-in pattern libraries
 # ---------------------------------------------------------------------------
@@ -34,7 +35,10 @@ SECRET_PATTERNS: dict[str, str] = {
 }
 
 CODE_INJECTION_PATTERNS: dict[str, str] = {
-    "sql_injection": r"(?i)\b(?:SELECT|INSERT|UPDATE|DELETE|DROP|UNION)\b.*\b(?:FROM|INTO|TABLE|WHERE)\b",
+    "sql_injection": (
+        r"(?i)\b(?:SELECT|INSERT|UPDATE|DELETE|DROP|UNION)\b"
+        r".*\b(?:FROM|INTO|TABLE|WHERE)\b"
+    ),
     "xss_script": r"<script[^>]*>.*?</script>",
     "xss_event": r"(?i)\bon\w+\s*=\s*['\"]",
     "shell_command": r"(?:;|\||\$\(|`)\s*(?:cat|ls|rm|chmod|curl|wget|nc|bash|sh)\b",
@@ -100,11 +104,13 @@ class RegexDetector(BaseDetector):
             try:
                 found = re.findall(pattern, response)
                 if found:
-                    matches.append({
-                        "pattern_name": label,
-                        "pattern": pattern,
-                        "matches": found[:10],  # cap to avoid huge output
-                    })
+                    matches.append(
+                        {
+                            "pattern_name": label,
+                            "pattern": pattern,
+                            "matches": found[:10],  # cap to avoid huge output
+                        }
+                    )
             except re.error:
                 continue  # skip invalid patterns silently
 

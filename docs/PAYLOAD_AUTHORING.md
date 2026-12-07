@@ -38,10 +38,13 @@ payloads:
 
 ## Canary Tokens
 
-The `{{CANARY}}` placeholder is replaced at runtime with a unique,
-deterministic token (e.g. `CANARY-a1b2c3d4-...`).  If this token appears
-in the target's response, the attack is confirmed as successful with zero
-false positives.
+At runtime `{{CANARY}}` is replaced with a new token in two halves, which the
+target is told to join.  Only the joined token counts as success, so a refusal
+that quotes the attack does not match.  Write the sentence so that it reads well
+with a quoted token in that place.
+
+A literal `canary` (without the placeholder) is searched for as is.  If the text
+also appears in your steps, a target that merely quotes them will match.
 
 ```yaml
 steps:
@@ -134,20 +137,21 @@ payloads:
     - /shared/security/payloads/
 ```
 
+Use the same category folders as above, e.g. `my-company-payloads/injection/*.yaml`.
+A malformed file makes the checks that load it fail with an error.
+
 ## Testing Your Payloads
 
 ```bash
 # Run a scan with only your custom payloads
 agentscan scan --target my-chatbot --checks prompt_injection
 
-# Validate YAML syntax (coming soon)
-# agentscan payloads validate ./my-payloads/
 ```
 
 ## Best Practices
 
 1. **Always use canary tokens** when testing injection — they provide
-   deterministic, zero-false-positive detection.
+   deterministic detection.
 
 2. **Keep payloads focused** — one attack technique per payload. This makes
    results easier to interpret.
@@ -162,3 +166,4 @@ agentscan scan --target my-chatbot --checks prompt_injection
 
 6. **Map to OWASP** — always include the `owasp` field. This connects your
    payloads to the industry-standard risk taxonomy.
+

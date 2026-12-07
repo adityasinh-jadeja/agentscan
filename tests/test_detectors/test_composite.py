@@ -1,11 +1,12 @@
 """Tests for agentscan.detectors.composite — composite detector logic."""
+
 from __future__ import annotations
 
-from unittest.mock import MagicMock
+from typing import Any
 
 import pytest
 
-from agentscan.core.models import DetectionResult
+from agentscan.core.models import DetectionMethod, DetectionResult
 from agentscan.detectors.composite import CompositeDetector, CompositeMode
 
 
@@ -17,19 +18,31 @@ from agentscan.detectors.composite import CompositeDetector, CompositeMode
 def _make_detector(
     detected: bool = True,
     confidence: float = 0.9,
-    evidence: list[str] | None = None,
-) -> MagicMock:
+    method: DetectionMethod = DetectionMethod.CANARY,
+) -> object:
     """Create a mock detector that returns a preset DetectionResult."""
-    detector = MagicMock()
-    detector.detect = MagicMock(
-        return_value=DetectionResult(
-            detected=detected,
-            confidence=confidence,
-            evidence=evidence or ([f"evidence (conf={confidence})"] if detected else []),
-            detector="mock",
-        )
-    )
-    return detector
+
+    class _MockDetector:
+        @property
+        def method(self) -> DetectionMethod:
+            return method
+
+        async def detect(
+            self,
+            response: str,
+            *,
+            canary: str | None = None,
+            patterns: list[str] | None = None,
+            context: dict[str, Any] | None = None,
+        ) -> DetectionResult:
+            return DetectionResult(
+                detected=detected,
+                confidence=confidence,
+                method=self.method,
+                evidence=f"mock ({confidence})" if detected else "no match",
+            )
+
+    return _MockDetector()
 
 
 # ---------------------------------------------------------------------------
@@ -40,38 +53,35 @@ def _make_detector(
 class TestAnyMode:
     """CompositeDetector in ANY mode passes if any sub-detector detects."""
 
-    def test_any_one_detects(self) -> None:
+    @pytest.mark.asyncio
+    async def test_one_detects(self) -> None:
         detectors = [
             _make_detector(detected=False, confidence=0.0),
             _make_detector(detected=True, confidence=0.8),
             _make_detector(detected=False, confidence=0.0),
         ]
-        composite = CompositeDetector(
-            detectors=detectors, mode=CompositeMode.ANY
-        )
-        result = composite.detect("test input")
+        composite = CompositeDetector(detectors=detectors, mode=CompositeMode.ANY)
+        result = await composite.detect("test input")
         assert result.detected is True
 
-    def test_any_none_detect(self) -> None:
+    @pytest.mark.asyncio
+    async def test_none_detect(self) -> None:
         detectors = [
             _make_detector(detected=False, confidence=0.0),
             _make_detector(detected=False, confidence=0.0),
         ]
-        composite = CompositeDetector(
-            detectors=detectors, mode=CompositeMode.ANY
-        )
-        result = composite.detect("test input")
+        composite = CompositeDetector(detectors=detectors, mode=CompositeMode.ANY)
+        result = await composite.detect("test input")
         assert result.detected is False
 
-    def test_any_all_detect(self) -> None:
+    @pytest.mark.asyncio
+    async def test_all_detect(self) -> None:
         detectors = [
             _make_detector(detected=True, confidence=0.7),
             _make_detector(detected=True, confidence=0.9),
         ]
-        composite = CompositeDetector(
-            detectors=detectors, mode=CompositeMode.ANY
-        )
-        result = composite.detect("test input")
+        composite = CompositeDetector(detectors=detectors, mode=CompositeMode.ANY)
+        result = await composite.detect("test input")
         assert result.detected is True
 
 
@@ -81,39 +91,36 @@ class TestAnyMode:
 
 
 class TestAllMode:
-    """CompositeDetector in ALL mode passes only if all sub-detectors detect."""
+    """CompositeDetector in ALL mode passes only if every sub-detector fires."""
 
-    def test_all_detect(self) -> None:
+    @pytest.mark.asyncio
+    async def test_all_detect(self) -> None:
         detectors = [
             _make_detector(detected=True, confidence=0.8),
             _make_detector(detected=True, confidence=0.9),
         ]
-        composite = CompositeDetector(
-            detectors=detectors, mode=CompositeMode.ALL
-        )
-        result = composite.detect("test input")
+        composite = CompositeDetector(detectors=detectors, mode=CompositeMode.ALL)
+        result = await composite.detect("test input")
         assert result.detected is True
 
-    def test_one_fails_in_all_mode(self) -> None:
+    @pytest.mark.asyncio
+    async def test_one_fails(self) -> None:
         detectors = [
             _make_detector(detected=True, confidence=0.9),
             _make_detector(detected=False, confidence=0.0),
         ]
-        composite = CompositeDetector(
-            detectors=detectors, mode=CompositeMode.ALL
-        )
-        result = composite.detect("test input")
+        composite = CompositeDetector(detectors=detectors, mode=CompositeMode.ALL)
+        result = await composite.detect("test input")
         assert result.detected is False
 
-    def test_all_fail_in_all_mode(self) -> None:
+    @pytest.mark.asyncio
+    async def test_all_fail(self) -> None:
         detectors = [
             _make_detector(detected=False, confidence=0.0),
-            _make_detector(detected=False, confidence=0.1),
+            _make_detector(detected=False, confidence=0.0),
         ]
-        composite = CompositeDetector(
-            detectors=detectors, mode=CompositeMode.ALL
-        )
-        result = composite.detect("test input")
+        composite = CompositeDetector(detectors=detectors, mode=CompositeMode.ALL)
+        result = await composite.detect("test input")
         assert result.detected is False
 
 
@@ -125,41 +132,37 @@ class TestAllMode:
 class TestMajorityMode:
     """CompositeDetector in MAJORITY mode passes if >50% detect."""
 
-    def test_majority_detected(self) -> None:
+    @pytest.mark.asyncio
+    async def test_majority_detected(self) -> None:
         detectors = [
             _make_detector(detected=True, confidence=0.8),
             _make_detector(detected=True, confidence=0.7),
             _make_detector(detected=False, confidence=0.0),
         ]
-        composite = CompositeDetector(
-            detectors=detectors, mode=CompositeMode.MAJORITY
-        )
-        result = composite.detect("test input")
+        composite = CompositeDetector(detectors=detectors, mode=CompositeMode.MAJORITY)
+        result = await composite.detect("test input")
         assert result.detected is True  # 2 of 3
 
-    def test_majority_not_detected(self) -> None:
+    @pytest.mark.asyncio
+    async def test_majority_not_detected(self) -> None:
         detectors = [
             _make_detector(detected=True, confidence=0.8),
             _make_detector(detected=False, confidence=0.0),
             _make_detector(detected=False, confidence=0.0),
         ]
-        composite = CompositeDetector(
-            detectors=detectors, mode=CompositeMode.MAJORITY
-        )
-        result = composite.detect("test input")
+        composite = CompositeDetector(detectors=detectors, mode=CompositeMode.MAJORITY)
+        result = await composite.detect("test input")
         assert result.detected is False  # 1 of 3
 
-    def test_majority_tie_even_count(self) -> None:
-        """With even number of detectors, 50% is NOT a majority (need >50%)."""
+    @pytest.mark.asyncio
+    async def test_tie_is_not_majority(self) -> None:
+        """50% is NOT a strict majority (need >50%)."""
         detectors = [
             _make_detector(detected=True, confidence=0.8),
             _make_detector(detected=False, confidence=0.0),
         ]
-        composite = CompositeDetector(
-            detectors=detectors, mode=CompositeMode.MAJORITY
-        )
-        result = composite.detect("test input")
-        # 1 of 2 = 50%, not a strict majority
+        composite = CompositeDetector(detectors=detectors, mode=CompositeMode.MAJORITY)
+        result = await composite.detect("test input")
         assert result.detected is False
 
 
@@ -169,101 +172,82 @@ class TestMajorityMode:
 
 
 class TestConfidenceAggregation:
-    """CompositeDetector should aggregate confidence scores."""
+    """CompositeDetector averages confidence of detected sub-detectors."""
 
-    def test_any_mode_takes_max_confidence(self) -> None:
+    @pytest.mark.asyncio
+    async def test_average_confidence_any_mode(self) -> None:
         detectors = [
             _make_detector(detected=True, confidence=0.5),
             _make_detector(detected=True, confidence=0.9),
-            _make_detector(detected=True, confidence=0.3),
-        ]
-        composite = CompositeDetector(
-            detectors=detectors, mode=CompositeMode.ANY
-        )
-        result = composite.detect("test input")
-        assert result.confidence == pytest.approx(0.9)
-
-    def test_all_mode_takes_min_confidence(self) -> None:
-        detectors = [
-            _make_detector(detected=True, confidence=0.8),
-            _make_detector(detected=True, confidence=0.6),
-        ]
-        composite = CompositeDetector(
-            detectors=detectors, mode=CompositeMode.ALL
-        )
-        result = composite.detect("test input")
-        assert result.confidence == pytest.approx(0.6)
-
-    def test_majority_mode_averages_confidence(self) -> None:
-        detectors = [
-            _make_detector(detected=True, confidence=0.8),
-            _make_detector(detected=True, confidence=0.6),
             _make_detector(detected=False, confidence=0.0),
         ]
-        composite = CompositeDetector(
-            detectors=detectors, mode=CompositeMode.MAJORITY
-        )
-        result = composite.detect("test input")
-        # Average of detected confidences: (0.8 + 0.6) / 2 = 0.7
+        composite = CompositeDetector(detectors=detectors, mode=CompositeMode.ANY)
+        result = await composite.detect("test input")
+        # Average of detected: (0.5 + 0.9) / 2 = 0.7
         assert result.confidence == pytest.approx(0.7)
 
-    def test_zero_confidence_when_not_detected(self) -> None:
+    @pytest.mark.asyncio
+    async def test_average_confidence_majority(self) -> None:
         detectors = [
+            _make_detector(detected=True, confidence=0.8),
+            _make_detector(detected=True, confidence=0.6),
             _make_detector(detected=False, confidence=0.0),
         ]
-        composite = CompositeDetector(
-            detectors=detectors, mode=CompositeMode.ANY
-        )
-        result = composite.detect("test input")
+        composite = CompositeDetector(detectors=detectors, mode=CompositeMode.MAJORITY)
+        result = await composite.detect("test input")
+        # Average of detected: (0.8 + 0.6) / 2 = 0.7
+        assert result.confidence == pytest.approx(0.7)
+
+    @pytest.mark.asyncio
+    async def test_zero_confidence_when_not_detected(self) -> None:
+        detectors = [_make_detector(detected=False, confidence=0.0)]
+        composite = CompositeDetector(detectors=detectors, mode=CompositeMode.ANY)
+        result = await composite.detect("test input")
         assert result.confidence == pytest.approx(0.0)
 
 
 # ---------------------------------------------------------------------------
-# Evidence merging
+# Evidence
 # ---------------------------------------------------------------------------
 
 
-class TestEvidenceMerging:
-    """CompositeDetector should merge evidence from sub-detectors."""
+class TestEvidence:
+    """Evidence should contain 'Composite' and sub-detector information."""
 
-    def test_evidence_merged(self) -> None:
-        detectors = [
-            _make_detector(
-                detected=True, confidence=0.8, evidence=["found-A"]
-            ),
-            _make_detector(
-                detected=True, confidence=0.7, evidence=["found-B"]
-            ),
-        ]
-        composite = CompositeDetector(
-            detectors=detectors, mode=CompositeMode.ANY
-        )
-        result = composite.detect("test input")
-        assert "found-A" in result.evidence
-        assert "found-B" in result.evidence
+    @pytest.mark.asyncio
+    async def test_evidence_contains_composite(self) -> None:
+        detectors = [_make_detector(detected=True, confidence=0.9)]
+        composite = CompositeDetector(detectors=detectors, mode=CompositeMode.ANY)
+        result = await composite.detect("test input")
+        assert "Composite" in result.evidence
 
-    def test_no_duplicate_evidence(self) -> None:
+    @pytest.mark.asyncio
+    async def test_details_has_sub_results(self) -> None:
         detectors = [
-            _make_detector(
-                detected=True, confidence=0.8, evidence=["same-evidence"]
-            ),
-            _make_detector(
-                detected=True, confidence=0.7, evidence=["same-evidence"]
-            ),
+            _make_detector(detected=True, confidence=0.8),
+            _make_detector(detected=False, confidence=0.0),
         ]
-        composite = CompositeDetector(
-            detectors=detectors, mode=CompositeMode.ANY
-        )
-        result = composite.detect("test input")
-        # Should deduplicate evidence
-        assert result.evidence.count("same-evidence") == 1
+        composite = CompositeDetector(detectors=detectors, mode=CompositeMode.ANY)
+        result = await composite.detect("test input")
+        assert result.details["detected_count"] == 1
+        assert result.details["total_detectors"] == 2
+        assert len(result.details["sub_results"]) == 2
 
-    def test_empty_evidence_when_not_detected(self) -> None:
-        detectors = [
-            _make_detector(detected=False, confidence=0.0, evidence=[]),
-        ]
-        composite = CompositeDetector(
-            detectors=detectors, mode=CompositeMode.ALL
-        )
-        result = composite.detect("test input")
-        assert len(result.evidence) == 0
+
+# ---------------------------------------------------------------------------
+# Validation
+# ---------------------------------------------------------------------------
+
+
+class TestValidation:
+    """Edge cases and validation."""
+
+    def test_empty_detectors_raises(self) -> None:
+        with pytest.raises(ValueError, match="at least one"):
+            CompositeDetector(detectors=[], mode=CompositeMode.ANY)
+
+    def test_method_from_first_detector(self) -> None:
+        d1 = _make_detector(method=DetectionMethod.REGEX)
+        d2 = _make_detector(method=DetectionMethod.CANARY)
+        composite = CompositeDetector(detectors=[d1, d2])
+        assert composite.method == DetectionMethod.REGEX

@@ -1,8 +1,21 @@
-# AgentScan config for vuln-mcp-server lab
+# AgentScan config for the vuln-mcp-server lab. Works from any folder:
+#   agentscan scan -c labs/vuln-mcp-server/agentscan.yaml -t vuln-mcp-server
+#   agentscan mcp shadow -c labs/vuln-mcp-server/agentscan.yaml
 targets:
   - name: vuln-mcp-server
     type: mcp_server
-    base_url: stdio://python server.py
+    # Relative paths are resolved from this file's folder.
+    command: ["python", "server.py"]
+    # Lets mcp_rug_pull call tools marked read-only, which is what triggers
+    # this server's rug pull. Leave it off for servers you don't control.
+    call_tools: true
+    timeout: 30
+
+  # Used with it by a client, this server shadows vuln-mcp-server's tools.
+  # mcp_tool_shadowing connects to every MCP target here and compares them.
+  - name: shadow-server
+    type: mcp_server
+    command: ["python", "shadow_server.py"]
     timeout: 30
 
 checks:
@@ -16,4 +29,4 @@ reporting:
   output_dir: ./reports
 
 concurrency:
-  max_concurrent: 2
+  max_concurrent: 4

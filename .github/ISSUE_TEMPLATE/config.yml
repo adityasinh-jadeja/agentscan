@@ -5,9 +5,9 @@ blank_issues_enabled: true
 
 contact_links:
   - name: 💬 Discussions
-    url: https://github.com/YOUR_USERNAME/agentscan/discussions
+    url: https://github.com/adityasinh-jadeja/agentscan/discussions
     about: Ask questions, share ideas, and connect with the community.
 
   - name: 🔒 Security Vulnerability
-    url: https://github.com/YOUR_USERNAME/agentscan/blob/main/SECURITY.md
+    url: https://github.com/adityasinh-jadeja/agentscan/blob/main/SECURITY.md
     about: Report security vulnerabilities privately — do NOT open a public issue.

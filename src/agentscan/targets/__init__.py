@@ -6,13 +6,19 @@ interface so that security checks do not need to know the transport details.
 
 from __future__ import annotations
 
-from agentscan.core.config import TargetConfig
+from typing import TYPE_CHECKING
+
 from agentscan.core.models import TargetType
-from agentscan.targets.base import BaseTarget
-from agentscan.targets.openai_chat import OpenAIChatTarget
 from agentscan.targets.anthropic_api import AnthropicTarget
+from agentscan.targets.base import BaseTarget
 from agentscan.targets.custom_http import CustomHTTPTarget
 from agentscan.targets.mcp_server import MCPServerTarget
+from agentscan.targets.openai_chat import OpenAIChatTarget
+
+
+if TYPE_CHECKING:
+    from agentscan.core.config import TargetConfig
+
 
 __all__ = [
     "AnthropicTarget",

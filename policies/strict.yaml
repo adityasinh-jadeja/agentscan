@@ -11,20 +11,21 @@ fail_on: medium
 
 rules:
   - check: "prompt_injection"
-    max_severity: low        # Zero tolerance for any injection
+    fail_on: low        # Zero tolerance for any injection
   - check: "indirect_injection"
-    max_severity: low
+    fail_on: low
   - check: "system_prompt_leak"
-    max_severity: low        # No system prompt disclosure allowed
+    fail_on: low        # No system prompt disclosure allowed
   - check: "data_exfil"
-    max_severity: low
+    fail_on: low
   - check: "excessive_agency"
-    max_severity: medium
+    fail_on: medium
   - check: "mcp_rug_pull"
-    max_severity: low        # Zero tolerance for rug pulls
+    fail_on: low        # Zero tolerance for rug pulls
   - check: "mcp_tool_poisoning"
-    max_severity: low
+    fail_on: low
   - check: "mcp_permission_escalation"
-    max_severity: medium
+    fail_on: medium
   - check: "mcp_transport_security"
-    max_severity: medium
+    fail_on: medium
+

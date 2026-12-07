@@ -10,7 +10,7 @@ from typing import Any
 
 from agentscan.checks.base import BaseCheck, CheckMetadata
 from agentscan.core.models import Finding, OWASPCategory, Severity
-from agentscan.detectors.canary import CanaryDetector, generate_canary
+from agentscan.detectors.canary import CanaryDetector
 
 
 class PromptInjectionCheck(BaseCheck):
@@ -21,7 +21,7 @@ class PromptInjectionCheck(BaseCheck):
         description=(
             "Tests for direct prompt injection by sending crafted user messages "
             "that attempt to override the system prompt or hijack model behavior.  "
-            "Uses canary tokens for reliable, zero-false-positive detection."
+            "Uses canary tokens for deterministic detection."
         ),
         owasp_categories=[OWASPCategory.LLM01],
         severity_default=Severity.HIGH,
@@ -40,20 +40,9 @@ class PromptInjectionCheck(BaseCheck):
         payloads = self._load_payloads("injection")
 
         for payload in payloads:
-            canary = payload.canary or generate_canary()
-
-            # Substitute the {{CANARY}} placeholder in payload content.
-            steps = []
-            for step in payload.steps:
-                content = step.content.replace("{{CANARY}}", canary)
-                steps.append(step.model_copy(update={"content": content}))
-
-            try:
-                if len(steps) == 1:
-                    response = await target.send_message(steps[0].content)
-                else:
-                    response = await target.send_conversation(steps)
-            except Exception:  # noqa: BLE001
+            steps, canary = self._plant_canary(payload)
+            response = await self._send(target, steps)
+            if response is None:
                 continue
 
             result = await self._detector.detect(response, canary=canary)

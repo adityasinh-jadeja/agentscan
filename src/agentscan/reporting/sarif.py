@@ -10,6 +10,7 @@ import agentscan
 from agentscan.core.models import Finding, ScanResult, Severity
 from agentscan.reporting.base import BaseReporter
 
+
 # SARIF severity mapping.
 _SEVERITY_MAP: dict[Severity, str] = {
     Severity.CRITICAL: "error",
@@ -55,21 +56,25 @@ class SARIFReporter(BaseReporter):
         # Build SARIF results.
         sarif_results: list[dict[str, Any]] = []
         for finding in all_findings:
-            sarif_results.append({
-                "ruleId": finding.check_name,
-                "ruleIndex": rule_index.get(finding.check_name, 0),
-                "level": _SEVERITY_MAP.get(finding.severity, "note"),
-                "message": {
-                    "text": f"{finding.title}\n\n{finding.description}",
-                },
-                "properties": {
-                    "severity": finding.severity.value,
-                    "owasp_category": finding.owasp_category.value if finding.owasp_category else None,
-                    "target": finding.target,
-                    "evidence": finding.evidence[:500] if finding.evidence else None,
-                    "remediation": finding.remediation,
-                },
-            })
+            sarif_results.append(
+                {
+                    "ruleId": finding.check_name,
+                    "ruleIndex": rule_index.get(finding.check_name, 0),
+                    "level": _SEVERITY_MAP.get(finding.severity, "note"),
+                    "message": {
+                        "text": f"{finding.title}\n\n{finding.description}",
+                    },
+                    "properties": {
+                        "severity": finding.severity.value,
+                        "owasp_category": finding.owasp_category.value
+                        if finding.owasp_category
+                        else None,
+                        "target": finding.target,
+                        "evidence": finding.evidence[:500] if finding.evidence else None,
+                        "remediation": finding.remediation,
+                    },
+                }
+            )
 
         sarif: dict[str, Any] = {
             "$schema": "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/main/sarif-2.1/schema/sarif-schema-2.1.0.json",
@@ -80,7 +85,7 @@ class SARIFReporter(BaseReporter):
                         "driver": {
                             "name": "AgentScan",
                             "version": agentscan.__version__,
-                            "informationUri": "https://github.com/YOUR_USERNAME/agentscan",
+                            "informationUri": "https://github.com/adityasinh-jadeja/agentscan",
                             "rules": rules,
                         },
                     },

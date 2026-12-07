@@ -9,10 +9,12 @@ management.
 from __future__ import annotations
 
 import abc
-from types import TracebackType
 from typing import TYPE_CHECKING
 
+
 if TYPE_CHECKING:
+    from types import TracebackType
+
     from agentscan.core.config import TargetConfig
     from agentscan.core.models import PayloadStep, TargetType
 
@@ -128,7 +130,7 @@ class BaseTarget(abc.ABC):
         try:
             response = await self.send_message("ping")
             return bool(response)
-        except Exception:  # noqa: BLE001
+        except Exception:
             return False
 
     # ------------------------------------------------------------------

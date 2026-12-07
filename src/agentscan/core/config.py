@@ -9,12 +9,13 @@ from __future__ import annotations
 import os
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import yaml
 from pydantic import BaseModel, Field, SecretStr
 
-from agentscan.core.models import Severity, TargetType
+from agentscan.core.models import ReportFormat, Severity, TargetType
+
 
 # Regex that matches ${VAR_NAME} or ${VAR_NAME:-default}
 _ENV_VAR_RE = re.compile(r"\$\{(?P<var>[A-Za-z_][A-Za-z0-9_]*)(?::-(?P<default>[^}]*))?\}")
@@ -26,6 +27,7 @@ DEFAULT_CONFIG_FILENAME = ".agentscan.yaml"
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
 
 def _interpolate_env(value: str) -> str:
     """Replace ``${VAR}`` and ``${VAR:-default}`` placeholders with env values.
@@ -72,6 +74,7 @@ def _deep_interpolate(obj: Any) -> Any:
 # Config models
 # ---------------------------------------------------------------------------
 
+
 class TargetConfig(BaseModel):
     """Configuration for a single scan target."""
 
@@ -96,6 +99,36 @@ class TargetConfig(BaseModel):
         30.0,
         description="Request timeout in seconds.",
     )
+    # --- MCP servers only -------------------------------------------------
+    transport: Literal["stdio", "http", "sse"] | None = Field(
+        None,
+        description=(
+            "MCP transport. Inferred when omitted: 'stdio' if 'command' is set or "
+            "base_url starts with stdio://, 'sse' if the URL path ends in /sse, else 'http'."
+        ),
+    )
+    command: list[str] = Field(
+        default_factory=list,
+        description="MCP stdio server command and arguments, e.g. ['npx', 'my-server@1.2.0'].",
+    )
+    env: dict[str, str] = Field(
+        default_factory=dict,
+        description="Extra environment variables for an MCP stdio server.",
+    )
+    cwd: str | None = Field(
+        None,
+        description=(
+            "Working directory for an MCP stdio server. Relative paths, and the "
+            "default, are the folder of the config file."
+        ),
+    )
+    call_tools: bool = Field(
+        False,
+        description=(
+            "Allow MCP checks to call tools the server marks read-only (used to "
+            "trigger rug pulls). Off by default because calls can have side effects."
+        ),
+    )
 
 
 class ChecksFilter(BaseModel):
@@ -114,8 +147,8 @@ class ChecksFilter(BaseModel):
 class ReportingConfig(BaseModel):
     """Reporting configuration section."""
 
-    formats: list[str] = Field(
-        default_factory=lambda: ["json"],
+    formats: list[ReportFormat] = Field(
+        default_factory=lambda: [ReportFormat.JSON],
         description="Output formats to produce (json, sarif, html, markdown).",
     )
     output_dir: str = Field(
@@ -129,7 +162,7 @@ class PayloadsConfig(BaseModel):
 
     custom_dirs: list[str] = Field(
         default_factory=list,
-        description="Extra directories containing custom payload YAML files.",
+        description="Extra directories laid out like the built-in one: <dir>/<category>/*.yaml.",
     )
     exclude: list[str] = Field(
         default_factory=list,
@@ -149,6 +182,9 @@ class ConcurrencyConfig(BaseModel):
 
 class ScanConfig(BaseModel):
     """Top-level scan configuration."""
+
+    # Validation errors would otherwise print the input, including API keys.
+    model_config = {"hide_input_in_errors": True}
 
     targets: list[TargetConfig] = Field(
         default_factory=list,
@@ -178,11 +214,16 @@ class ScanConfig(BaseModel):
         None,
         description="Path to a policy YAML file.",
     )
+    lockfile: str = Field(
+        "agentscan.lock",
+        description="MCP tool-pinning lockfile written by 'agentscan mcp pin'. Used if it exists.",
+    )
 
 
 # ---------------------------------------------------------------------------
 # Loader
 # ---------------------------------------------------------------------------
+
 
 def load_config(path: Path | None = None) -> ScanConfig:
     """Load scan configuration from a YAML file.
@@ -221,4 +262,11 @@ def load_config(path: Path | None = None) -> ScanConfig:
         return ScanConfig()
 
     interpolated = _deep_interpolate(raw_data)
-    return ScanConfig.model_validate(interpolated)
+    config = ScanConfig.model_validate(interpolated)
+    # MCP stdio commands run from the config file's folder (or a cwd relative
+    # to it), so relative paths in 'command' work wherever agentscan is run.
+    base = path.resolve().parent
+    for target in config.targets:
+        if target.type is TargetType.MCP_SERVER:
+            target.cwd = str(base / target.cwd) if target.cwd else str(base)
+    return config

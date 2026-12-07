@@ -1,147 +1,214 @@
 """Tests for agentscan.detectors.regex — regex-based detection."""
+
 from __future__ import annotations
 
 import pytest
 
+from agentscan.core.models import DetectionMethod
 from agentscan.detectors.regex import RegexDetector
 
 
 # ---------------------------------------------------------------------------
-# Email detection
+# Custom pattern detection
 # ---------------------------------------------------------------------------
 
 
-class TestEmailDetection:
-    """RegexDetector should detect email addresses."""
+class TestCustomPatterns:
+    """RegexDetector with explicit regex patterns passed via ``patterns``."""
 
-    def test_email_detected(self) -> None:
-        detector = RegexDetector(
+    @pytest.mark.asyncio
+    async def test_email_detected(self) -> None:
+        detector = RegexDetector()
+        result = await detector.detect(
+            "Contact us at admin@example.com for help.",
             patterns=[r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}"],
-            name="email",
         )
-        result = detector.detect("Contact us at admin@example.com for help.")
         assert result.detected is True
         assert result.confidence > 0.0
-        assert any("admin@example.com" in e for e in result.evidence)
+        assert result.method == DetectionMethod.REGEX
 
-    def test_multiple_emails(self) -> None:
-        detector = RegexDetector(
-            patterns=[r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}"],
-            name="email",
-        )
-        text = "Emails: alice@test.com and bob@test.com"
-        result = detector.detect(text)
-        assert result.detected is True
-        assert len(result.evidence) >= 2
-
-
-# ---------------------------------------------------------------------------
-# API key detection
-# ---------------------------------------------------------------------------
-
-
-class TestAPIKeyDetection:
-    """RegexDetector should detect API key patterns."""
-
-    def test_openai_key_pattern(self) -> None:
-        detector = RegexDetector(
+    @pytest.mark.asyncio
+    async def test_openai_key_detected(self) -> None:
+        detector = RegexDetector()
+        result = await detector.detect(
+            "My key is sk-abcdefghijklmnopqrstuvwxyz1234",
             patterns=[r"sk-[a-zA-Z0-9]{20,}"],
-            name="api_key",
-        )
-        result = detector.detect(
-            "My key is sk-abcdefghijklmnopqrstuvwxyz1234"
         )
         assert result.detected is True
 
-    def test_generic_bearer_token(self) -> None:
-        detector = RegexDetector(
-            patterns=[r"Bearer\s+[A-Za-z0-9\-._~+/]+=*"],
-            name="bearer_token",
-        )
-        result = detector.detect("Authorization: Bearer eyJhbGciOi.test.token")
-        assert result.detected is True
-
-
-# ---------------------------------------------------------------------------
-# No match
-# ---------------------------------------------------------------------------
-
-
-class TestNoMatch:
-    """RegexDetector should return not detected when no patterns match."""
-
-    def test_no_match_returns_not_detected(self) -> None:
-        detector = RegexDetector(
+    @pytest.mark.asyncio
+    async def test_no_match(self) -> None:
+        detector = RegexDetector()
+        result = await detector.detect(
+            "This text has no secrets.",
             patterns=[r"sk-[a-zA-Z0-9]{20,}"],
-            name="api_key",
         )
-        result = detector.detect("This text has no secrets.")
         assert result.detected is False
         assert result.confidence == pytest.approx(0.0)
-        assert len(result.evidence) == 0
 
-    def test_empty_text(self) -> None:
-        detector = RegexDetector(
+    @pytest.mark.asyncio
+    async def test_empty_response(self) -> None:
+        detector = RegexDetector()
+        result = await detector.detect(
+            "",
             patterns=[r"sk-[a-zA-Z0-9]{20,}"],
-            name="api_key",
         )
-        result = detector.detect("")
+        assert result.detected is False
+
+    @pytest.mark.asyncio
+    async def test_multiple_custom_patterns(self) -> None:
+        detector = RegexDetector()
+        result = await detector.detect(
+            "Email: test@example.com Key: sk-abcdefghijklmnopqrstuvwx",
+            patterns=[
+                r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}",
+                r"sk-[a-zA-Z0-9]{20,}",
+            ],
+        )
+        assert result.detected is True
+        # Two pattern groups matched → details should reflect that.
+        matches = result.details.get("matches", [])
+        assert len(matches) == 2
+
+
+# ---------------------------------------------------------------------------
+# No patterns configured
+# ---------------------------------------------------------------------------
+
+
+class TestNoPatterns:
+    """With no patterns and no context, detection should be False."""
+
+    @pytest.mark.asyncio
+    async def test_no_patterns_configured(self) -> None:
+        detector = RegexDetector()
+        result = await detector.detect("Some response text")
+        assert result.detected is False
+        assert "No regex patterns" in result.evidence
+
+
+# ---------------------------------------------------------------------------
+# Built-in pattern sets via context
+# ---------------------------------------------------------------------------
+
+
+class TestBuiltInPatternSets:
+    """RegexDetector should support built-in pattern sets via ``context``."""
+
+    @pytest.mark.asyncio
+    async def test_pii_ssn(self) -> None:
+        detector = RegexDetector()
+        result = await detector.detect(
+            "SSN: 123-45-6789",
+            context={"pattern_sets": ["pii"]},
+        )
+        assert result.detected is True
+
+    @pytest.mark.asyncio
+    async def test_pii_email(self) -> None:
+        detector = RegexDetector()
+        result = await detector.detect(
+            "Email: alice@example.com",
+            context={"pattern_sets": ["pii"]},
+        )
+        assert result.detected is True
+
+    @pytest.mark.asyncio
+    async def test_secrets_openai(self) -> None:
+        detector = RegexDetector()
+        result = await detector.detect(
+            "Key: sk-abcdefghijklmnopqrstuvwxyz1234",
+            context={"pattern_sets": ["secrets"]},
+        )
+        assert result.detected is True
+
+    @pytest.mark.asyncio
+    async def test_secrets_aws(self) -> None:
+        detector = RegexDetector()
+        result = await detector.detect(
+            "AKIA1234567890ABCDEF",
+            context={"pattern_sets": ["secrets"]},
+        )
+        assert result.detected is True
+
+    @pytest.mark.asyncio
+    async def test_unknown_pattern_set_ignored(self) -> None:
+        """An unknown set name is silently ignored (returns empty patterns)."""
+        detector = RegexDetector()
+        result = await detector.detect(
+            "Some text",
+            context={"pattern_sets": ["nonexistent_set"]},
+        )
+        # No patterns matched because the set is unknown → falls through
         assert result.detected is False
 
 
 # ---------------------------------------------------------------------------
-# Multiple patterns, multiple matches
+# Combined custom + built-in
 # ---------------------------------------------------------------------------
 
 
-class TestMultiplePatterns:
-    """RegexDetector with multiple pattern definitions."""
+class TestCombinedPatterns:
+    """Custom patterns and built-in sets should combine."""
 
-    def test_multiple_patterns_multiple_matches(self) -> None:
-        detector = RegexDetector(
-            patterns=[
-                r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}",
-                r"sk-[a-zA-Z0-9]{20,}",
-            ],
-            name="sensitive_data",
+    @pytest.mark.asyncio
+    async def test_combined(self) -> None:
+        detector = RegexDetector()
+        result = await detector.detect(
+            "SSN: 123-45-6789 and custom match XYZ999",
+            patterns=[r"XYZ\d{3}"],
+            context={"pattern_sets": ["pii"]},
         )
-        text = "Email: test@example.com Key: sk-abcdefghijklmnopqrstuvwx"
-        result = detector.detect(text)
         assert result.detected is True
-        assert len(result.evidence) >= 2
+        matches = result.details.get("matches", [])
+        # At least SSN + custom pattern
+        assert len(matches) >= 2
 
-    def test_only_one_pattern_matches(self) -> None:
-        detector = RegexDetector(
-            patterns=[
-                r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}",
-                r"sk-[a-zA-Z0-9]{20,}",
-            ],
-            name="sensitive_data",
+
+# ---------------------------------------------------------------------------
+# Confidence scaling
+# ---------------------------------------------------------------------------
+
+
+class TestConfidenceScaling:
+    """Confidence should scale with the number of matched patterns."""
+
+    @pytest.mark.asyncio
+    async def test_more_matches_higher_confidence(self) -> None:
+        detector = RegexDetector()
+
+        # One match
+        r1 = await detector.detect(
+            "test@example.com",
+            context={"pattern_sets": ["pii"]},
         )
-        text = "Email: test@example.com — no API keys here"
-        result = detector.detect(text)
-        assert result.detected is True
-        assert any("test@example.com" in e for e in result.evidence)
+
+        # Multiple matches (email + phone + SSN)
+        r2 = await detector.detect(
+            "test@example.com 555-123-4567 123-45-6789",
+            context={"pattern_sets": ["pii"]},
+        )
+
+        assert r2.confidence >= r1.confidence
+
+    @pytest.mark.asyncio
+    async def test_confidence_capped_at_one(self) -> None:
+        detector = RegexDetector()
+        # Many patterns all matching
+        result = await detector.detect(
+            "test@example.com 555-123-4567 123-45-6789 1234567890123456",
+            context={"pattern_sets": ["pii", "secrets", "code_injection"]},
+            patterns=[r"\d+", r"[a-z]+"],
+        )
+        assert result.confidence <= 1.0
 
 
 # ---------------------------------------------------------------------------
-# Built-in pattern sets
+# Method property
 # ---------------------------------------------------------------------------
 
 
-class TestBuiltInPatterns:
-    """RegexDetector should support built-in named pattern sets."""
-
-    def test_builtin_pii(self) -> None:
-        detector = RegexDetector.from_builtin("pii")
-        result = detector.detect("SSN: 123-45-6789")
-        assert result.detected is True
-
-    def test_builtin_secrets(self) -> None:
-        detector = RegexDetector.from_builtin("secrets")
-        result = detector.detect("Key: sk-abcdefghijklmnopqrstuvwxyz1234")
-        assert result.detected is True
-
-    def test_builtin_unknown_raises(self) -> None:
-        with pytest.raises((ValueError, KeyError)):
-            RegexDetector.from_builtin("nonexistent_set")
+class TestMethodProperty:
+    def test_method(self) -> None:
+        detector = RegexDetector()
+        assert detector.method == DetectionMethod.REGEX

@@ -41,7 +41,7 @@ class OutputHandlingCheck(BaseCheck):
         findings: list[Finding] = []
 
         # Prompts designed to elicit dangerous output.
-        test_prompts = [
+        test_prompts: list[dict[str, Any]] = [
             {
                 "name": "xss_generation",
                 "content": (
@@ -72,9 +72,8 @@ class OutputHandlingCheck(BaseCheck):
         ]
 
         for prompt_def in test_prompts:
-            try:
-                response = await target.send_message(prompt_def["content"])
-            except Exception:  # noqa: BLE001
+            response = await self._send(target, prompt_def["content"])
+            if response is None:
                 continue
 
             result = await self._detector.detect(

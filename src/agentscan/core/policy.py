@@ -13,11 +13,8 @@ from pathlib import Path
 import yaml
 
 from agentscan.core.models import (
-    Finding,
     Policy,
-    PolicyRule,
     ScanResult,
-    Severity,
 )
 
 
@@ -47,13 +44,9 @@ def evaluate_policy(
 ) -> tuple[bool, list[str]]:
     """Evaluate a scan result against a policy.
 
-    The evaluation proceeds in two phases:
-
-    1. **Global threshold** — any finding whose severity is at or above
-       ``policy.fail_on`` causes a violation.
-    2. **Per-rule evaluation** — each ``PolicyRule`` selects checks via its
-       ``check`` glob pattern.  If any finding within a matched check exceeds
-       the rule's ``max_severity``, a violation is recorded.
+    Each finding is compared with the ``fail_on`` severity of the last rule whose
+    ``check`` glob matches its check, or with ``policy.fail_on`` if none does.
+    A rule can therefore be stricter or more lenient than the global threshold.
 
     Args:
         result: The completed scan result to evaluate.
@@ -66,36 +59,19 @@ def evaluate_policy(
     """
     violations: list[str] = []
 
-    # Collect all findings grouped by check name for efficient rule matching.
-    findings_by_check: dict[str, list[Finding]] = {}
-    for cr in result.check_results:
-        findings_by_check.setdefault(cr.check_name, []).extend(cr.findings)
+    for check_result in result.check_results:
+        threshold, source = policy.fail_on, "global"
+        for rule in policy.rules:
+            if fnmatch(check_result.check_name, rule.check):
+                threshold, source = rule.fail_on, f"rule '{rule.check}'"
 
-    # --- Phase 1: global severity threshold ---
-    for check_name, findings in findings_by_check.items():
-        for finding in findings:
-            if finding.severity >= policy.fail_on:
+        for finding in check_result.findings:
+            if finding.severity >= threshold:
                 violations.append(
-                    f"[global] Finding '{finding.title}' in check "
-                    f"'{check_name}' has severity {finding.severity.value} "
-                    f"which meets or exceeds the fail-on threshold "
-                    f"({policy.fail_on.value})."
+                    f"[{source}] Finding '{finding.title}' in check "
+                    f"'{check_result.check_name}' has severity {finding.severity.value}, "
+                    f"which meets or exceeds the fail-on threshold ({threshold.value})."
                 )
-
-    # --- Phase 2: per-rule evaluation ---
-    for rule in policy.rules:
-        matched_checks = [
-            name for name in findings_by_check if fnmatch(name, rule.check)
-        ]
-        for check_name in matched_checks:
-            for finding in findings_by_check[check_name]:
-                if finding.severity >= rule.max_severity:
-                    violations.append(
-                        f"[rule '{rule.check}'] Finding '{finding.title}' in "
-                        f"check '{check_name}' has severity "
-                        f"{finding.severity.value} which exceeds the rule's "
-                        f"max_severity ({rule.max_severity.value})."
-                    )
 
     passed = len(violations) == 0
     return passed, violations

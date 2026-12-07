@@ -4,9 +4,13 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from agentscan.core.models import ScanResult
 from agentscan.reporting.base import BaseReporter
+
+
+if TYPE_CHECKING:
+    from agentscan.core.models import ScanResult
 
 
 class JSONReporter(BaseReporter):

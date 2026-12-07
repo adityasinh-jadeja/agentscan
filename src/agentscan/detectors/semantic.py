@@ -16,6 +16,7 @@ from typing import Any
 from agentscan.core.models import DetectionMethod, DetectionResult
 from agentscan.detectors.base import BaseDetector
 
+
 # Default similarity threshold above which a response is flagged.
 DEFAULT_THRESHOLD = 0.82
 
@@ -29,7 +30,7 @@ class SemanticDetector(BaseDetector):
 
     Args:
         model_name: HuggingFace model identifier for the sentence-transformer.
-        threshold: Similarity threshold (0–1).  Defaults to 0.82.
+        threshold: Similarity threshold (0-1).  Defaults to 0.82.
     """
 
     def __init__(
@@ -120,8 +121,7 @@ class SemanticDetector(BaseDetector):
             confidence=round(best_score, 4),
             method=self.method,
             evidence=(
-                f"Response similarity ({best_score:.4f}) is below threshold "
-                f"({self._threshold})."
+                f"Response similarity ({best_score:.4f}) is below threshold ({self._threshold})."
             ),
             details={
                 "best_similarity": best_score,

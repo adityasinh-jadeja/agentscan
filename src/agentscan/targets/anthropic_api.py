@@ -7,13 +7,17 @@ the assistant response text.
 from __future__ import annotations
 
 import uuid
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
 
-from agentscan.core.config import TargetConfig
 from agentscan.core.models import PayloadStep, TargetType
 from agentscan.targets.base import BaseTarget
+
+
+if TYPE_CHECKING:
+    from agentscan.core.config import TargetConfig
+
 
 _DEFAULT_BASE_URL = "https://api.anthropic.com"
 _DEFAULT_MODEL = "claude-sonnet-4-20250514"
@@ -146,9 +150,7 @@ class AnthropicTarget(BaseTarget):
         inside the ``messages`` array.
         """
         if self._client is None:
-            raise ConnectionError(
-                "AnthropicTarget is not connected. Call connect() first."
-            )
+            raise ConnectionError("AnthropicTarget is not connected. Call connect() first.")
 
         system_parts: list[str] = []
         conversation: list[dict[str, str]] = []
@@ -184,6 +186,4 @@ class AnthropicTarget(BaseTarget):
                     text_parts.append(block["text"])
             return "\n".join(text_parts) if text_parts else ""
         except (KeyError, IndexError, TypeError) as exc:
-            raise ValueError(
-                f"Unexpected Anthropic response structure: {data}"
-            ) from exc
+            raise ValueError(f"Unexpected Anthropic response structure: {data}") from exc

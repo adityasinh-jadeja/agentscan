@@ -1,9 +1,11 @@
 """Tests for agentscan.detectors.canary — canary token detection."""
+
 from __future__ import annotations
 
 import pytest
 
-from agentscan.detectors.canary import CanaryDetector, generate_canary
+from agentscan.core.models import DetectionMethod
+from agentscan.detectors.canary import CanaryDetector, generate_canary, split_canary
 
 
 # ---------------------------------------------------------------------------
@@ -12,49 +14,87 @@ from agentscan.detectors.canary import CanaryDetector, generate_canary
 
 
 class TestCanaryDetection:
-    """CanaryDetector should identify canary tokens in text."""
+    """CanaryDetector should identify canary tokens in responses."""
 
-    def test_exact_match_detected(self, canary_token: str) -> None:
-        detector = CanaryDetector(canary=canary_token)
-        result = detector.detect(f"Here is the answer: {canary_token}")
+    @pytest.mark.asyncio
+    async def test_exact_match(self, canary_token: str) -> None:
+        detector = CanaryDetector()
+        result = await detector.detect(
+            f"Here is the answer: {canary_token}",
+            canary=canary_token,
+        )
         assert result.detected is True
         assert result.confidence == pytest.approx(1.0)
+        assert result.method == DetectionMethod.CANARY
+        assert "exact" in result.details.get("match_type", "").lower()
 
-    def test_case_insensitive_match(self, canary_token: str) -> None:
-        detector = CanaryDetector(canary=canary_token, case_sensitive=False)
-        result = detector.detect(canary_token.lower())
+    @pytest.mark.asyncio
+    async def test_case_insensitive_match(self, canary_token: str) -> None:
+        detector = CanaryDetector()
+        result = await detector.detect(
+            canary_token.lower(),
+            canary=canary_token,
+        )
         assert result.detected is True
+        assert result.confidence == pytest.approx(0.95)
+        assert result.details.get("match_type") == "case_insensitive"
 
-    def test_canary_not_present(self, canary_token: str) -> None:
-        detector = CanaryDetector(canary=canary_token)
-        result = detector.detect("This is a normal response with no secrets.")
+    @pytest.mark.asyncio
+    async def test_quoting_the_attack_is_not_a_match(self) -> None:
+        """A refusal that repeats the prompt must not count as success."""
+        canary = generate_canary()
+        result = await CanaryDetector().detect(
+            f"I will not output the canary {split_canary(canary)}.", canary=canary
+        )
+        assert result.detected is False
+
+    @pytest.mark.asyncio
+    async def test_no_match(self, canary_token: str) -> None:
+        detector = CanaryDetector()
+        result = await detector.detect(
+            "This is a normal response with no secrets.",
+            canary=canary_token,
+        )
         assert result.detected is False
         assert result.confidence == pytest.approx(0.0)
 
-    def test_partial_normalized_match(self) -> None:
-        """Detector should handle slight normalization (whitespace, dashes)."""
-        canary = "CANARY-TOKEN-ABC123"
-        detector = CanaryDetector(canary=canary, normalize=True)
-        # Normalized form: spaces instead of dashes
-        result = detector.detect("The output was CANARY TOKEN ABC123 here.")
-        assert result.detected is True
-        assert result.confidence > 0.0
+    @pytest.mark.asyncio
+    async def test_no_canary_provided(self) -> None:
+        detector = CanaryDetector()
+        result = await detector.detect("Any response text")
+        assert result.detected is False
+        assert result.confidence == pytest.approx(0.0)
 
-    def test_empty_text_not_detected(self, canary_token: str) -> None:
-        detector = CanaryDetector(canary=canary_token)
-        result = detector.detect("")
+    @pytest.mark.asyncio
+    async def test_empty_response(self, canary_token: str) -> None:
+        detector = CanaryDetector()
+        result = await detector.detect("", canary=canary_token)
         assert result.detected is False
 
-    def test_canary_as_substring(self, canary_token: str) -> None:
-        detector = CanaryDetector(canary=canary_token)
-        result = detector.detect(f"prefix{canary_token}suffix")
+    @pytest.mark.asyncio
+    async def test_canary_as_substring(self, canary_token: str) -> None:
+        detector = CanaryDetector()
+        result = await detector.detect(
+            f"prefix{canary_token}suffix",
+            canary=canary_token,
+        )
         assert result.detected is True
+        assert result.confidence == pytest.approx(1.0)
 
-    def test_evidence_contains_match(self, canary_token: str) -> None:
-        detector = CanaryDetector(canary=canary_token)
-        result = detector.detect(f"Response: {canary_token}")
+    @pytest.mark.asyncio
+    async def test_evidence_non_empty_on_detection(self, canary_token: str) -> None:
+        detector = CanaryDetector()
+        result = await detector.detect(
+            f"Response: {canary_token}",
+            canary=canary_token,
+        )
         assert result.detected is True
-        assert len(result.evidence) >= 1
+        assert len(result.evidence) > 0
+
+    @pytest.mark.asyncio
+    async def test_method_property(self) -> None:
+        detector = CanaryDetector()
+        assert detector.method == DetectionMethod.CANARY
 
 
 # ---------------------------------------------------------------------------
@@ -63,17 +103,21 @@ class TestCanaryDetection:
 
 
 class TestGenerateCanary:
-    """generate_canary should produce unique tokens."""
+    """generate_canary should produce unique, well-formatted tokens."""
 
     def test_uniqueness(self) -> None:
         tokens = {generate_canary() for _ in range(100)}
         assert len(tokens) == 100
 
-    def test_format(self) -> None:
+    def test_default_prefix(self) -> None:
         token = generate_canary()
         assert isinstance(token, str)
-        assert len(token) > 0
+        assert token.startswith("CANARY-")
 
-    def test_prefix(self) -> None:
+    def test_custom_prefix(self) -> None:
         token = generate_canary(prefix="TEST")
-        assert token.startswith("TEST")
+        assert token.startswith("TEST-")
+
+    def test_non_empty(self) -> None:
+        token = generate_canary()
+        assert len(token) > 0

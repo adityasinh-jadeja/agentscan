@@ -9,26 +9,26 @@ from __future__ import annotations
 
 import asyncio
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from fnmatch import fnmatch
+from pathlib import Path
 from typing import TYPE_CHECKING
 
+from rich.console import Console
 from rich.progress import Progress, SpinnerColumn, TextColumn, TimeElapsedColumn
 
-from agentscan.core.config import ScanConfig, TargetConfig
 from agentscan.core.models import (
     CheckResult,
     CheckStatus,
-    Policy,
     ScanResult,
-    Severity,
+    TargetType,
 )
 from agentscan.core.policy import evaluate_policy, load_policy
 
-if TYPE_CHECKING:
-    from pathlib import Path
 
+if TYPE_CHECKING:
     from agentscan.checks.base import BaseCheck
+    from agentscan.core.config import ScanConfig, TargetConfig
     from agentscan.targets.base import BaseTarget
 
 
@@ -47,6 +47,8 @@ class ScanRunner:
     def __init__(self, config: ScanConfig) -> None:
         self._config = config
         self._semaphore = asyncio.Semaphore(config.concurrency.max_concurrent)
+        # Loaded up front so a wrong path fails before any request is sent.
+        self._policy = load_policy(Path(config.policy)) if config.policy else None
 
     # ------------------------------------------------------------------
     # Public API
@@ -66,10 +68,13 @@ class ScanRunner:
 
         Returns:
             A ``ScanResult`` aggregating every check outcome.
+
+        Raises:
+            ValueError: If no check applies to the target.
         """
         from agentscan.targets import build_target  # deferred to avoid circular imports
 
-        started_at = datetime.now(timezone.utc)
+        started_at = datetime.now(UTC)
         t0 = time.perf_counter()
 
         target = build_target(target_config)
@@ -87,6 +92,12 @@ class ScanRunner:
             or target_config.type in c.metadata.requires_target_types
         ]
 
+        if not compatible:
+            raise ValueError(
+                f"No selected check can run against '{target_config.name}' "
+                f"(type {target_config.type.value})."
+            )
+
         check_results: list[CheckResult] = []
 
         async with target:
@@ -94,21 +105,21 @@ class ScanRunner:
                 SpinnerColumn(),
                 TextColumn("[bold]{task.description}"),
                 TimeElapsedColumn(),
+                console=Console(stderr=True),  # stdout is reserved for the report
             ) as progress:
                 task_id = progress.add_task(
-                    f"Scanning {target_config.name}…",
+                    f"Scanning {target_config.name}...",
                     total=len(compatible),
                 )
 
                 tasks = [
-                    self._run_check_guarded(chk, target, progress, task_id)
-                    for chk in compatible
+                    self._run_check_guarded(chk, target, progress, task_id) for chk in compatible
                 ]
                 results = await asyncio.gather(*tasks)
                 check_results.extend(results)
 
         elapsed_ms = (time.perf_counter() - t0) * 1000
-        completed_at = datetime.now(timezone.utc)
+        completed_at = datetime.now(UTC)
 
         scan_result = ScanResult(
             target_name=target_config.name,
@@ -118,16 +129,19 @@ class ScanRunner:
             check_results=check_results,
         )
 
-        # Policy evaluation
-        policy = self._load_policy()
-        if policy is not None:
-            passed, _ = evaluate_policy(scan_result, policy)
-            scan_result.passed = passed
-        else:
-            # Fall back to simple severity threshold.
-            scan_result.passed = self._evaluate_simple_threshold(scan_result)
-
+        scan_result.passed = self.evaluate(scan_result)
         return scan_result
+
+    def evaluate(self, result: ScanResult) -> bool:
+        """Decide whether *result* passes the policy or severity threshold.
+
+        A check that errored never passes: the target was not actually tested.
+        """
+        if any(cr.status is CheckStatus.ERROR for cr in result.check_results):
+            return False
+        if self._policy is not None:
+            return evaluate_policy(result, self._policy)[0]
+        return self._evaluate_simple_threshold(result)
 
     # ------------------------------------------------------------------
     # Internal helpers
@@ -167,14 +181,18 @@ class ScanRunner:
             findings = await check.execute(target)
             await check.teardown(target)
             elapsed = (time.perf_counter() - t0) * 1000
-            status = CheckStatus.FAILED if findings else CheckStatus.PASSED
+            if check.inconclusive:
+                status = CheckStatus.ERROR
+            else:
+                status = CheckStatus.FAILED if findings else CheckStatus.PASSED
             return CheckResult(
                 check_name=check.metadata.name,
                 status=status,
                 findings=findings,
                 duration_ms=elapsed,
+                error=check.delivery_error,
             )
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             elapsed = (time.perf_counter() - t0) * 1000
             return CheckResult(
                 check_name=check.metadata.name,
@@ -207,19 +225,14 @@ class ScanRunner:
             included = any(fnmatch(name, pat) for pat in include)
             excluded = any(fnmatch(name, pat) for pat in exclude)
             if included and not excluded:
+                check.payloads_config = self._config.payloads
+                lock = Path(self._config.lockfile)
+                check.lockfile = lock if lock.is_file() else None
+                check.mcp_peers = tuple(
+                    t for t in self._config.targets if t.type is TargetType.MCP_SERVER
+                )
                 selected.append(check)
         return selected
-
-    def _load_policy(self) -> Policy | None:
-        """Load the policy file referenced in config, if any."""
-        if self._config.policy is None:
-            return None
-        from pathlib import Path
-
-        path = Path(self._config.policy)
-        if not path.exists():
-            return None
-        return load_policy(path)
 
     def _evaluate_simple_threshold(self, result: ScanResult) -> bool:
         """Determine pass/fail using the simple ``severity`` config field."""
@@ -229,9 +242,3 @@ class ScanRunner:
                 if finding.severity >= threshold:
                     return False
         return True
-
-    @staticmethod
-    def _evaluate_policy(result: ScanResult, policy: Policy) -> bool:
-        """Convenience static wrapper around ``evaluate_policy``."""
-        passed, _ = evaluate_policy(result, policy)
-        return passed

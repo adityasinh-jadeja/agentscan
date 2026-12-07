@@ -2,19 +2,20 @@
 
 from __future__ import annotations
 
+from agentscan.core.config import ScanConfig
 from agentscan.core.models import (
     Finding,
     ScanResult,
     Severity,
 )
-from agentscan.core.config import ScanConfig
+
 
 __version__ = "0.1.0"
 
 __all__ = [
-    "__version__",
     "Finding",
     "ScanConfig",
     "ScanResult",
     "Severity",
+    "__version__",
 ]

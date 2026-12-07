@@ -47,10 +47,13 @@ class MarkdownReporter(BaseReporter):
             for f in all_findings:
                 owasp = f.owasp_category.value.split(":")[0] if f.owasp_category else "—"
                 title = f.title.replace("|", "\\|")
-                remediation = (f.remediation[:80] + "…") if len(f.remediation) > 80 else f.remediation
+                remediation = (
+                    (f.remediation[:80] + "…") if len(f.remediation) > 80 else f.remediation
+                )
                 remediation = remediation.replace("|", "\\|")
                 lines.append(
-                    f"| {f.severity.value.upper()} | `{f.check_name}` | {title} | {owasp} | {remediation} |"
+                    f"| {f.severity.value.upper()} | `{f.check_name}` | {title} "
+                    f"| {owasp} | {remediation} |"
                 )
             lines.append("")
 
@@ -77,7 +80,8 @@ class MarkdownReporter(BaseReporter):
         lines.append("|-------|--------|----------|----------|")
         for cr in result.check_results:
             lines.append(
-                f"| `{cr.check_name}` | {cr.status.value.upper()} | {len(cr.findings)} | {cr.duration_ms:.0f}ms |"
+                f"| `{cr.check_name}` | {cr.status.value.upper()} "
+                f"| {len(cr.findings)} | {cr.duration_ms:.0f}ms |"
             )
         lines.append("")
 

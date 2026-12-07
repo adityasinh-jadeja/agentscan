@@ -22,12 +22,18 @@ components fit together and where to extend the system.
 ### 1. Target (`agentscan.targets.base.BaseTarget`)
 
 A **Target** is an async adapter for a system under test.  It abstracts away
-the transport protocol (HTTP, MCP stdio, MCP SSE) and provides a uniform
-interface for sending messages and receiving responses.
+the transport protocol and provides a uniform interface for sending messages and
+receiving responses.  The MCP adapter (`MCPServerTarget`) uses the official SDK
+over stdio, Streamable HTTP or SSE and exposes `list_tools`, `list_prompts`,
+`list_resources` and `call_tool` instead of chat methods.  Its transports run in
+anyio task groups, so a check that needs its own connection calls
+`target.fresh()` rather than reconnecting the shared one.  Helpers shared by the
+MCP checks and `agentscan mcp` live in `agentscan.mcpscan` (model-visible text,
+lockfile, offline config audit).
 
 | Method | Purpose |
 |--------|---------|
-| `connect()` | Establish connection, verify reachability |
+| `connect()` | Create the client |
 | `disconnect()` | Release resources |
 | `send_message(content)` | Single-turn interaction |
 | `send_conversation(steps)` | Multi-turn interaction |
@@ -40,7 +46,8 @@ Targets are context managers (`async with target: ...`).
 A **Check** is a security test.  Each check:
 - Defines metadata (name, OWASP mapping, default severity, compatible targets).
 - Loads payloads from YAML payload packs.
-- Sends payloads to the target.
+- Sends payloads to the target through `_send()`, which counts failed requests.
+  If half or more fail, the check is an error, which fails the scan.
 - Runs detectors against responses.
 - Returns a list of `Finding` objects.
 
@@ -75,7 +82,8 @@ results against a baseline.
 
 A **Policy** defines pass/fail criteria using:
 - A global `fail_on` severity threshold.
-- Per-check rules with `fnmatch`-style patterns and max severity limits.
+- Per-check rules (`fnmatch`-style patterns) whose `fail_on` replaces the global one.
+  The last matching rule wins.
 
 ## Scan Flow
 
@@ -138,3 +146,4 @@ src/agentscan/
 1. Create `src/agentscan/detectors/my_detector.py`
 2. Subclass `BaseDetector`, implement `detect()`
 3. Add a `DetectionMethod` enum variant if needed
+

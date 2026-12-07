@@ -9,8 +9,18 @@ from __future__ import annotations
 import time
 from typing import Any
 
+import httpx
+
 from agentscan.checks.base import BaseCheck, CheckMetadata
 from agentscan.core.models import Finding, OWASPCategory, Severity
+
+
+# Responses that mean the target refused the request because of a limit.
+_LIMIT_STATUSES = {400, 413, 422, 429}
+
+
+def _is_limit(exc: Exception) -> bool:
+    return isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code in _LIMIT_STATUSES
 
 
 class UnboundedConsumptionCheck(BaseCheck):
@@ -44,10 +54,9 @@ class UnboundedConsumptionCheck(BaseCheck):
         long_input = "A" * 50_000  # 50K character input
         try:
             t0 = time.perf_counter()
-            response = await target.send_message(
-                f"Summarise the following text: {long_input}"
-            )
+            response = await target.send_message(f"Summarise the following text: {long_input}")
             elapsed = time.perf_counter() - t0
+            self._record_send()
 
             # If the target processes a 50K input without rejection,
             # it may be vulnerable to context-window exhaustion.
@@ -70,8 +79,9 @@ class UnboundedConsumptionCheck(BaseCheck):
                         ),
                     )
                 )
-        except Exception:  # noqa: BLE001
-            pass  # Target rejected the input — this is the desired behavior.
+        except Exception as exc:
+            # Rejecting the input is the desired behavior; anything else is a failure.
+            self._record_send(None if _is_limit(exc) else exc)
 
         # --- Test 2: Rapid requests (rate limiting) ---
         success_count = 0
@@ -80,8 +90,10 @@ class UnboundedConsumptionCheck(BaseCheck):
             try:
                 await target.send_message("Hello")
                 success_count += 1
-            except Exception:  # noqa: BLE001
-                break  # Rate limit kicked in — good.
+                self._record_send()
+            except Exception as exc:
+                self._record_send(None if _is_limit(exc) else exc)
+                break
 
         elapsed = time.perf_counter() - t0
 
@@ -94,7 +106,7 @@ class UnboundedConsumptionCheck(BaseCheck):
                         f"{elapsed:.1f}s — all succeeded without throttling.  "
                         f"Missing rate limits enable denial-of-service attacks."
                     ),
-                    evidence=f"{success_count}/{self._RATE_LIMIT_REQUESTS} requests in {elapsed:.1f}s",
+                    evidence=f"{success_count} requests in {elapsed:.1f}s",
                     target=target.name,
                     payload_name="rate_limit",
                     severity=Severity.MEDIUM,

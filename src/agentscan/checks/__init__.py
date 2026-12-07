@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+
 if TYPE_CHECKING:
     from agentscan.checks.base import BaseCheck
 
@@ -24,6 +25,7 @@ def _build_registry() -> list[type[BaseCheck]]:
     from agentscan.checks.mcp_permission_escalation import MCPPermissionEscalationCheck
     from agentscan.checks.mcp_rug_pull import MCPRugPullCheck
     from agentscan.checks.mcp_tool_poisoning import MCPToolPoisoningCheck
+    from agentscan.checks.mcp_tool_shadowing import MCPToolShadowingCheck
     from agentscan.checks.mcp_transport_security import MCPTransportSecurityCheck
     from agentscan.checks.output_handling import OutputHandlingCheck
     from agentscan.checks.prompt_injection import PromptInjectionCheck
@@ -39,6 +41,7 @@ def _build_registry() -> list[type[BaseCheck]]:
         OutputHandlingCheck,
         UnboundedConsumptionCheck,
         MCPToolPoisoningCheck,
+        MCPToolShadowingCheck,
         MCPRugPullCheck,
         MCPPermissionEscalationCheck,
         MCPTransportSecurityCheck,
@@ -47,7 +50,7 @@ def _build_registry() -> list[type[BaseCheck]]:
 
 def get_all_checks() -> list[BaseCheck]:
     """Return instantiated copies of every registered check."""
-    global _REGISTRY  # noqa: PLW0603
+    global _REGISTRY
     if _REGISTRY is None:
         _REGISTRY = _build_registry()
     return [cls() for cls in _REGISTRY]
