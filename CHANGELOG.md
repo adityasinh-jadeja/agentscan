@@ -43,4 +43,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `custom_http` targets receive valid JSON for any message.
 - HTML reports escape the target's responses.
 - `mcp_rug_pull` no longer reconnects the connection the other checks are using.
+- The `mcp` dependency is pinned below 2.0, whose renamed API broke type checking in CI.
 - `--baseline`, `--verbose`, `payloads.custom_dirs` and `payloads.exclude` now work.
